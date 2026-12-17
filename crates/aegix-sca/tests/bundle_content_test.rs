@@ -163,3 +163,30 @@ fn rejects_non_json_content() {
     let error = parse_advisory_bundle(b"not json").expect_err("must reject");
     assert!(matches!(error, ScaError::InvalidBundleContent(_)));
 }
+
+#[test]
+fn parses_go_advisories_in_signed_bundle_content() {
+    let mut bundle = valid_bundle();
+    bundle["advisories"][0]["ecosystem"] = json!("go");
+    bundle["advisories"][0]["package_name"] = json!("github.com/gin-gonic/gin");
+    bundle["advisories"][0]["affected_range"] = json!("< 1.9.1");
+    bundle["advisories"][0]["fixed_version"] = json!("1.9.1");
+
+    let db = parse(&bundle).expect("go advisory bundle");
+    let vulnerable = Package::new(
+        "github.com/gin-gonic/gin",
+        "1.9.0",
+        Ecosystem::Go,
+        None,
+        true,
+    );
+    assert_eq!(db.find_vulnerabilities(&vulnerable).len(), 1);
+    let patched = Package::new(
+        "github.com/gin-gonic/gin",
+        "1.9.1",
+        Ecosystem::Go,
+        None,
+        true,
+    );
+    assert!(db.find_vulnerabilities(&patched).is_empty());
+}

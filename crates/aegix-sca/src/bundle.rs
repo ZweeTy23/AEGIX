@@ -197,10 +197,9 @@ fn validate_package_name(value: &str, index: usize) -> Result<(), ScaError> {
             "advisory[{index}] package_name must be 1..={MAX_PACKAGE_NAME_LEN} characters"
         )));
     }
-    if !value
-        .chars()
-        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '@' | '/' | '_' | '-' | '.' | '+'))
-    {
+    if !value.chars().all(|ch| {
+        ch.is_ascii_alphanumeric() || matches!(ch, '@' | '/' | '_' | '-' | '.' | '+' | '~' | '!')
+    }) {
         return Err(invalid(format!(
             "advisory[{index}] package_name '{value}' contains unsupported characters"
         )));

@@ -17,6 +17,7 @@ use aegix_net::{
 };
 use aegix_pipeline::{PipelineEngine, PipelineScanner};
 use aegix_sast::{NativeRuleEngine, SastAnalyzer, ScanContext};
+use aegix_sca::osv::{OsvCache, OsvClient};
 use aegix_sca::sbom::{generate_cyclonedx_json, generate_spdx_json};
 use aegix_sca::{parse_advisory_bundle, ScaAnalyzer, ScaEngine, VulnerabilityDatabase};
 use aegix_secret::{SecretEngine, SecretScanner};
@@ -193,6 +194,28 @@ pub struct AuditArgs {
     /// Write machine-readable output to FILE instead of stdout (JSON, SARIF, CycloneDX, or SPDX)
     #[arg(short, long, value_name = "FILE")]
     pub output: Option<PathBuf>,
+
+    /// Query the public OSV.dev API for scanned packages and merge findings
+    /// (opt-in; sends package names and versions to the configured OSV endpoint)
+    #[arg(long, default_value_t = false)]
+    pub osv: bool,
+
+    /// With --osv, use only the local OSV cache and make no network requests
+    #[arg(long, default_value_t = false, requires = "osv")]
+    pub osv_offline: bool,
+
+    /// Override OSV cache JSON file (default: $AEGIX_OSV_CACHE, $XDG_CACHE_HOME/aegix/osv-cache.json, or ~/.aegix/osv-cache.json)
+    #[arg(long, value_name = "FILE", env = "AEGIX_OSV_CACHE")]
+    pub osv_cache: Option<PathBuf>,
+
+    /// Override OSV API base URL (https:// required except for loopback test mirrors)
+    #[arg(
+        long,
+        value_name = "URL",
+        env = "AEGIX_OSV_URL",
+        default_value = "https://api.osv.dev"
+    )]
+    pub osv_url: String,
 }
 
 #[derive(Args, Debug, PartialEq, Eq)]
@@ -916,6 +939,78 @@ async fn run_db(args: &DbArgs) -> anyhow::Result<()> {
             Ok(())
         }
     }
+}
+
+/// Resolve the default OSV cache file path.
+///
+/// Order: `$XDG_CACHE_HOME/aegix/osv-cache.json`, then
+/// `$HOME/.aegix/osv-cache.json` (or `%USERPROFILE%\.aegix\osv-cache.json`).
+fn default_osv_cache_path() -> anyhow::Result<PathBuf> {
+    if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME") {
+        if !xdg.is_empty() {
+            return Ok(PathBuf::from(xdg).join("aegix").join("osv-cache.json"));
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        if !home.is_empty() {
+            return Ok(PathBuf::from(home).join(".aegix").join("osv-cache.json"));
+        }
+    }
+    anyhow::bail!("cannot determine default OSV cache path; pass --osv-cache FILE")
+}
+
+/// Combine the installed/embedded advisory database with cached OSV findings
+/// for the packages that were actually scanned. Live entries are keyed by an
+/// exact package coordinate, so only coordinates present in `packages` are
+/// added.
+fn database_with_osv_cache(
+    base: &VulnerabilityDatabase,
+    cache: &OsvCache,
+    packages: &[aegix_sca::Package],
+) -> VulnerabilityDatabase {
+    use aegix_sca::normalize_package_name;
+    use std::collections::HashSet;
+
+    let mut advisories = base.advisories().to_vec();
+    let mut seen: HashSet<(String, String, aegix_sca::Ecosystem, String)> = advisories
+        .iter()
+        .map(|advisory| {
+            (
+                advisory.id.clone(),
+                normalize_package_name(advisory.ecosystem, &advisory.package_name),
+                advisory.ecosystem,
+                advisory.affected_range.clone(),
+            )
+        })
+        .collect();
+    for package in packages {
+        for vulnerability in cache.find_vulnerabilities(package) {
+            let key = (
+                vulnerability.id.clone(),
+                normalize_package_name(vulnerability.ecosystem, &vulnerability.package_name),
+                vulnerability.ecosystem,
+                vulnerability.affected_range.clone(),
+            );
+            if seen.insert(key) {
+                advisories.push(vulnerability);
+            }
+        }
+    }
+    VulnerabilityDatabase::new(advisories)
+}
+
+/// Keep the first finding for each advisory/package coordinate/lockfile pair.
+fn dedupe_sca_findings(report: &mut aegix_sca::ScaReport) {
+    use std::collections::HashSet;
+    let mut seen = HashSet::new();
+    report.findings.retain(|finding| {
+        seen.insert((
+            finding.vulnerability.id.clone(),
+            finding.package.name.clone(),
+            finding.package.version.clone(),
+            finding.lockfile.clone(),
+        ))
+    });
 }
 
 /// Load the installed signed advisory database when present and valid;
@@ -1752,8 +1847,56 @@ async fn main() -> anyhow::Result<()> {
         }
         Some(Commands::Audit(args)) => {
             let target_path = Path::new(&args.target);
-            let sca_engine = ScaEngine::with_database(installed_sca_database());
-            let report = sca_engine.scan(target_path).await?;
+            let base_database = installed_sca_database();
+            let mut sca_engine = ScaEngine::with_database(base_database.clone());
+            let mut report = sca_engine.scan(target_path).await?;
+
+            if args.osv {
+                let cache_path = match &args.osv_cache {
+                    Some(path) => path.clone(),
+                    None => default_osv_cache_path()?,
+                };
+                let mut cache = OsvCache::load(&cache_path).map_err(|error| {
+                    anyhow::anyhow!(
+                        "failed to load OSV cache '{}': {error}",
+                        cache_path.display()
+                    )
+                })?;
+                let client = if args.osv_offline {
+                    None
+                } else {
+                    Some(OsvClient::new(&args.osv_url)?)
+                };
+                let now = time::OffsetDateTime::now_utc();
+                let sync = cache
+                    .sync(&report.packages, client.as_ref(), args.osv_offline, now)
+                    .await;
+                for warning in &sync.warnings {
+                    eprintln!("warning: {}", sanitize_terminal(warning, 500));
+                }
+                if sync.modified {
+                    cache.save(&cache_path).map_err(|error| {
+                        anyhow::anyhow!(
+                            "failed to save OSV cache '{}': {error}",
+                            cache_path.display()
+                        )
+                    })?;
+                }
+                eprintln!(
+                    "OSV sync: {} package(s) | {} cache hit(s), {} refreshed, {} stale fallback(s), {} missing | cache: {} (last updated: {})",
+                    sync.total_packages,
+                    sync.cache_hits,
+                    sync.refreshed,
+                    sync.stale_fallbacks,
+                    sync.missing,
+                    cache_path.display(),
+                    cache.last_updated().as_deref().unwrap_or("never")
+                );
+                let merged = database_with_osv_cache(&base_database, &cache, &report.packages);
+                sca_engine = ScaEngine::with_database(merged);
+                report = sca_engine.scan(target_path).await?;
+                dedupe_sca_findings(&mut report);
+            }
 
             let output = resolve_machine_output(
                 args.output.as_deref(),
@@ -1852,6 +1995,15 @@ async fn main() -> anyhow::Result<()> {
                                 dep_type,
                                 finding.tri_factor_score
                             );
+                            let location = match finding.package.line {
+                                Some(line) => {
+                                    format!("{}:{}", finding.lockfile.display(), line)
+                                }
+                                None => finding.lockfile.display().to_string(),
+                            };
+                            if !location.is_empty() {
+                                println!("   └── Location: {}", sanitize_terminal(&location, 500));
+                            }
                             if let Some(ref fixed) = finding.vulnerability.fixed_version {
                                 println!(
                                     "   └── Remediation: Upgrade to {} or later",

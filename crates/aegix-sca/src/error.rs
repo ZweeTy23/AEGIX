@@ -20,4 +20,10 @@ pub enum ScaError {
 
     #[error("Invalid content bundle: {0}")]
     InvalidBundleContent(String),
+
+    #[error("Invalid OSV cache: {0}")]
+    InvalidOsvCache(String),
+
+    #[error("OSV sync error: {0}")]
+    Osv(String),
 }

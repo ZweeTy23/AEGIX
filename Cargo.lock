@@ -360,6 +360,7 @@ version = "1.1.0"
 dependencies = [
  "aegix-core",
  "async-trait",
+ "reqwest",
  "semver",
  "serde",
  "serde_json",
@@ -368,6 +369,7 @@ dependencies = [
  "tokio",
  "toml",
  "tracing",
+ "url",
  "walkdir",
 ]
 

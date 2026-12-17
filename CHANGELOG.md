@@ -60,6 +60,32 @@ All notable changes to Aegix are documented here. The format follows
   during scans with a warning to run `aegix db update`; expired bundles are
   rejected by `db update` and `db verify`.
 
+- Added opt-in live OSV.dev synchronization to `aegix audit`:
+  `--osv` queries `https://api.osv.dev/v1/query` per scanned package
+  coordinate and merges findings with the local catalog; `--osv-offline` uses
+  cached data only; `--osv-cache`, `--osv-url`, `AEGIX_OSV_CACHE`, and
+  `AEGIX_OSV_URL` override paths and endpoints. Cache entries are keyed by exact
+  coordinate with RFC 3339 timestamps, a 24-hour freshness window, bounded
+  size/entries, strict validation, atomic `0600` writes, and stale
+  last-known-good fallback with explicit warnings. The client requires HTTPS
+  outside loopback hosts, rejects credentials/redirects/query strings, and caps
+  responses and advisory text. Live findings retain a neutral `MEDIUM` / 5.5
+  assessment when OSV provides no recognized severity, and keep EPSS at `0.0`
+  because the OSV API does not supply it.
+- Added SCA lockfile parsers for Poetry `poetry.lock` (with sibling
+  `pyproject.toml` direct-dependency resolution), `uv.lock` (workspace-aware
+  direct dependencies and checksums), Pipenv `Pipfile.lock` (sibling `Pipfile`
+  direct classification), and Go `go.mod`/`go.sum` (direct vs `// indirect`,
+  sibling checksum attachment, `go.sum` standalone fallback, and same-directory
+  `go.sum` deduplication). Added a `Go` ecosystem (PURL type `golang`, OSV
+  ecosystem `Go`), PEP 503 PyPI name normalization, exact-coordinate matching
+  for non-SemVer versions such as Go pseudo-versions, and one-based lockfile
+  line hints propagated through findings, SARIF, terminal output, and
+  `aegix risk` (including per-finding lockfile attribution).
+- Cargo and npm parsers now derive direct dependencies from workspace/root
+  dependency edges instead of approximating them from top-level layout, and all
+  parsers attach package line hints where the lockfile format allows.
+
 ## [1.1.0] - 2026-12-10
 
 ### Security

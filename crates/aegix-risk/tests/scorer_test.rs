@@ -1,8 +1,10 @@
 use aegix_core::sarif::{SarifLevel, SarifLog, SarifResult};
 use aegix_risk::{
-    EpssCatalog, ReachabilityStatus, RiskEngine, RiskPrioritizer, RiskScanOptions, RiskTier,
-    RustReachabilityIndex, ScoreSource, TriFactorScorer, WorkspaceDependencyGraph,
+    EpssCatalog, ReachabilityStatus, RiskEngine, RiskExporter, RiskPrioritizationReport,
+    RiskPrioritizer, RiskScanOptions, RiskTier, RustReachabilityIndex, SarifExporter, ScoreSource,
+    TriFactorScorer, WorkspaceDependencyGraph,
 };
+use aegix_sca::models::{Ecosystem, Package, ScaFinding, Vulnerability};
 use std::path::PathBuf;
 
 fn temp_ws(name: &str) -> PathBuf {
@@ -232,4 +234,56 @@ fn test_untrusted_sarif_score_properties_are_ignored() {
         prioritized.breakdown.status,
         ReachabilityStatus::Unreachable
     );
+}
+
+#[test]
+fn test_sca_line_hint_propagates_into_prioritized_finding_and_sarif() {
+    let package = Package::new("chrono", "0.4.19", Ecosystem::Cargo, None, true).with_line(17);
+    let finding = ScaFinding {
+        package,
+        vulnerability: Vulnerability {
+            id: "RUSTSEC-2020-0071".to_string(),
+            cve: Some("CVE-2020-35873".to_string()),
+            package_name: "chrono".to_string(),
+            ecosystem: Ecosystem::Cargo,
+            affected_range: "< 0.4.20".to_string(),
+            fixed_version: Some("0.4.20".to_string()),
+            summary: "Test advisory".to_string(),
+            details: "Test advisory details".to_string(),
+            severity: "HIGH".to_string(),
+            cvss: 7.5,
+            epss: 0.12,
+        },
+        reachability: 1.0,
+        tri_factor_score: 0.9,
+        lockfile: PathBuf::from("Cargo.lock"),
+    };
+
+    let prioritized = TriFactorScorer::new().score_sca_finding(
+        &finding,
+        &RustReachabilityIndex::default(),
+        Some("Cargo.lock"),
+    );
+    assert_eq!(prioritized.line, Some(17));
+    assert_eq!(prioritized.file_path.as_deref(), Some("Cargo.lock"));
+
+    let mut report = RiskPrioritizationReport {
+        target_path: PathBuf::from("/tmp/demo"),
+        findings: vec![prioritized],
+        ..Default::default()
+    };
+    report.recompute_counts();
+    let sarif_str = SarifExporter::new()
+        .export(&report)
+        .expect("SARIF export succeeds");
+    let sarif: SarifLog = serde_json::from_str(&sarif_str).expect("valid SARIF");
+    let region = sarif.runs[0].results[0].locations[0]
+        .physical_location
+        .as_ref()
+        .unwrap()
+        .region
+        .as_ref()
+        .unwrap();
+    assert_eq!(region.start_line, 17);
+    assert_eq!(region.end_line, Some(17));
 }

@@ -54,6 +54,8 @@ fn test_npm_lock_parser_v2_v3_packages() {
     assert_eq!(express.version, "4.18.2");
     assert_eq!(express.ecosystem, Ecosystem::Npm);
     assert_eq!(express.purl, "pkg:npm/express@4.18.2");
+    assert!(express.is_direct);
+    assert!(express.line.is_some());
     assert_eq!(
         express.checksum.as_deref(),
         Some("sha512-5/PsL6iVEkiGu9P0Y6374fNAx4cbQeDXSqc188KxK5h0aH5YwP5iQ==")
@@ -62,9 +64,11 @@ fn test_npm_lock_parser_v2_v3_packages() {
     let scoped = packages.iter().find(|p| p.name == "@types/node").unwrap();
     assert_eq!(scoped.version, "18.11.0");
     assert_eq!(scoped.purl, "pkg:npm/%40types/node@18.11.0");
+    assert!(scoped.is_direct);
 
     let nested_ms = packages.iter().find(|p| p.name == "ms").unwrap();
     assert_eq!(nested_ms.version, "2.0.0");
+    assert!(!nested_ms.is_direct);
 }
 
 #[test]
