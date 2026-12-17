@@ -31,6 +31,7 @@ aegix-risk = { workspace = true }
 aegix-fix = { workspace = true }
 aegix-ui = { workspace = true }
 aegix-dist = { workspace = true }
+aegix-bundle = { workspace = true }
 clap = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
@@ -40,3 +41,9 @@ serde_json = { workspace = true }
 serde_norway = { workspace = true }
 anyhow = { workspace = true }
 url = { workspace = true }
+reqwest = { workspace = true }
+time = { workspace = true }
+
+[dev-dependencies]
+base64 = { workspace = true }
+ring = { workspace = true }

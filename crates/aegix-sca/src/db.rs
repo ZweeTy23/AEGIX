@@ -16,6 +16,12 @@ impl VulnerabilityDatabase {
         &self.advisories
     }
 
+    /// Build a database from already-validated advisories (for example a
+    /// signed content bundle decoded by [`crate::bundle::parse_advisory_bundle`]).
+    pub fn from_advisories(advisories: Vec<Vulnerability>) -> Self {
+        Self { advisories }
+    }
+
     /// Initializes the embedded catalog of known high-severity open-source vulnerabilities.
     pub fn embedded() -> Self {
         let advisories = vec![

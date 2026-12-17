@@ -28,9 +28,12 @@ does.
   is a self-audit.
 - **Not a replacement for human review.** A clean scan does not prove an
   application is secure. A finding does not prove it is exploitable.
-- **Not a live advisory feed.** The SCA engine uses an embedded advisory
-  database and currently parses Cargo and npm lockfiles plus pinned pip
-  requirements. It does not sync OSV or GHSA live.
+- **Not a live advisory feed.** The SCA engine ships with an embedded advisory
+  database and can install signed, versioned advisory bundles with
+  `aegix db update` (offline `--bundle` or `--url`). It parses Cargo and npm
+  lockfiles plus pinned pip requirements, but it does not automatically sync
+  OSV or GHSA live, and only the advisory bundle kind has a content schema
+  validator today.
 - **Not a full taint tracker.** The SAST engine uses line-scoped pattern
   matching with bounded automata. It does not claim whole-program data-flow
   analysis.

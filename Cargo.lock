@@ -32,10 +32,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "aegix-bundle"
+version = "1.1.0"
+dependencies = [
+ "aegix-core",
+ "base64 0.23.1",
+ "ring",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "time",
+]
+
+[[package]]
 name = "aegix-cli"
 version = "1.1.0"
 dependencies = [
  "aegix-api",
+ "aegix-bundle",
  "aegix-cloud",
  "aegix-container",
  "aegix-core",
@@ -56,10 +72,14 @@ dependencies = [
  "aegix-threat",
  "aegix-ui",
  "anyhow",
+ "base64 0.23.1",
  "clap",
+ "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "serde_norway",
+ "time",
  "tokio",
  "tracing",
  "tracing-subscriber",

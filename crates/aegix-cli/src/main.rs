@@ -18,7 +18,7 @@ use aegix_net::{
 use aegix_pipeline::{PipelineEngine, PipelineScanner};
 use aegix_sast::{NativeRuleEngine, SastAnalyzer, ScanContext};
 use aegix_sca::sbom::{generate_cyclonedx_json, generate_spdx_json};
-use aegix_sca::{ScaAnalyzer, ScaEngine};
+use aegix_sca::{parse_advisory_bundle, ScaAnalyzer, ScaEngine, VulnerabilityDatabase};
 use aegix_secret::{SecretEngine, SecretScanner};
 use aegix_ui::{
     DashboardRenderer, DefaultHtmlReportGenerator, DefaultMetricsAggregator,
@@ -65,6 +65,9 @@ pub enum Commands {
 
     /// Audit dependency lockfiles for supply-chain vulnerabilities
     Audit(AuditArgs),
+
+    /// Verify, install, and inspect signed content bundles (advisories/rules)
+    Db(DbArgs),
 
     /// Sign or verify a .security-scope.yaml Proof-of-Authorization file
     Scope(ScopeArgs),
@@ -190,6 +193,55 @@ pub struct AuditArgs {
     /// Write machine-readable output to FILE instead of stdout (JSON, SARIF, CycloneDX, or SPDX)
     #[arg(short, long, value_name = "FILE")]
     pub output: Option<PathBuf>,
+}
+
+#[derive(Args, Debug, PartialEq, Eq)]
+pub struct DbArgs {
+    /// Override content bundle cache directory (default: ~/.aegix/db)
+    #[arg(long, global = true, value_name = "DIR")]
+    pub store: Option<PathBuf>,
+
+    /// Override trusted bundle keyring JSON (default: compiled pinned root key)
+    #[arg(long, global = true, value_name = "FILE")]
+    pub keyring: Option<PathBuf>,
+
+    #[command(subcommand)]
+    pub action: DbSubcommand,
+}
+
+#[derive(Subcommand, Debug, PartialEq, Eq)]
+pub enum DbSubcommand {
+    /// Verify and atomically install a signed content bundle
+    Update(DbUpdateArgs),
+
+    /// Show installed content bundle versions, hashes, and expiry
+    Status,
+
+    /// Verify a signed content bundle against the trust root without installing
+    Verify(DbVerifyArgs),
+}
+
+#[derive(Args, Debug, PartialEq, Eq)]
+pub struct DbUpdateArgs {
+    /// Local signed bundle file to verify and install (offline/air-gapped import)
+    #[arg(long, value_name = "FILE", conflicts_with = "url")]
+    pub bundle: Option<PathBuf>,
+
+    /// HTTPS URL of a signed bundle to verify and install
+    #[arg(
+        long,
+        value_name = "URL",
+        env = "AEGIX_BUNDLE_URL",
+        conflicts_with = "bundle"
+    )]
+    pub url: Option<String>,
+}
+
+#[derive(Args, Debug, PartialEq, Eq)]
+pub struct DbVerifyArgs {
+    /// Local signed bundle file to verify without installing
+    #[arg(long, value_name = "FILE")]
+    pub bundle: PathBuf,
 }
 
 #[derive(Args, Debug, PartialEq, Eq)]
@@ -670,6 +722,244 @@ fn write_text_output(path: &Path, content: &str) -> anyhow::Result<()> {
     }
 
     std::fs::write(path, content).with_context(|| format!("failed to write '{}'", path.display()))
+}
+
+fn bundle_store(store_override: Option<&Path>) -> anyhow::Result<aegix_bundle::BundleStore> {
+    let root = match store_override {
+        Some(path) => path.to_path_buf(),
+        None => aegix_bundle::BundleStore::default_dir()
+            .map_err(|error| anyhow::anyhow!("cannot resolve bundle store directory: {error}"))?,
+    };
+    Ok(aegix_bundle::BundleStore::new(root))
+}
+
+fn validate_bundle_payload(verified: &aegix_bundle::VerifiedBundle) -> anyhow::Result<usize> {
+    match verified.kind {
+        aegix_bundle::BundleKind::Advisories => {
+            let database = parse_advisory_bundle(&verified.content)
+                .map_err(|error| anyhow::anyhow!("invalid advisory bundle content: {error}"))?;
+            Ok(database.advisories().len())
+        }
+        other => anyhow::bail!(
+            "content bundle kind '{}' passed envelope verification but has no content schema validator in this build",
+            other
+        ),
+    }
+}
+
+async fn fetch_bundle_bytes(raw_url: &str) -> anyhow::Result<Vec<u8>> {
+    let url =
+        Url::parse(raw_url).map_err(|error| anyhow::anyhow!("invalid bundle URL: {error}"))?;
+    if url.scheme() != "https" {
+        anyhow::bail!("bundle URL must use https:// (offline installs should use --bundle FILE)");
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        anyhow::bail!("bundle URL must not contain embedded credentials");
+    }
+    let max_bytes = aegix_bundle::MAX_ENVELOPE_BYTES as usize;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .gzip(false)
+        .deflate(false)
+        .user_agent(format!("aegix/{}", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|error| anyhow::anyhow!("failed to build HTTP client: {error}"))?;
+    let mut response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| anyhow::anyhow!("failed to download bundle: {error}"))?;
+    if !response.status().is_success() {
+        anyhow::bail!(
+            "bundle download failed with HTTP status {}",
+            response.status()
+        );
+    }
+    if let Some(length) = response.content_length() {
+        if length > max_bytes as u64 {
+            anyhow::bail!(
+                "bundle download is {length} bytes, exceeding the {max_bytes} byte limit"
+            );
+        }
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| anyhow::anyhow!("failed to read bundle download: {error}"))?
+    {
+        if bytes.len().saturating_add(chunk.len()) > max_bytes {
+            anyhow::bail!("bundle download exceeds the {max_bytes} byte limit");
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+async fn run_db(args: &DbArgs) -> anyhow::Result<()> {
+    use aegix_bundle::{verify_bundle, TrustStore, VerifyContext};
+
+    let now = time::OffsetDateTime::now_utc();
+    let ctx = VerifyContext::new(now, env!("CARGO_PKG_VERSION"));
+
+    match &args.action {
+        DbSubcommand::Update(update) => {
+            let trust = TrustStore::load(args.keyring.as_deref())
+                .map_err(|error| anyhow::anyhow!("failed to load bundle trust store: {error}"))?;
+            let bytes = if let Some(bundle_path) = &update.bundle {
+                aegix_core::read_bytes_bounded(bundle_path, aegix_bundle::MAX_ENVELOPE_BYTES)
+                    .map_err(|error| {
+                        anyhow::anyhow!(
+                            "failed to read bundle '{}': {error}",
+                            bundle_path.display()
+                        )
+                    })?
+            } else if let Some(url) = &update.url {
+                fetch_bundle_bytes(url).await?
+            } else {
+                anyhow::bail!("provide --bundle FILE for offline import or --url HTTPS_URL");
+            };
+
+            let verified = verify_bundle(&bytes, &trust, &ctx)
+                .map_err(|error| anyhow::anyhow!("bundle verification failed: {error}"))?;
+            let item_count = validate_bundle_payload(&verified)?;
+            let store = bundle_store(args.store.as_deref())?;
+            let outcome = store
+                .install(&verified, &bytes, now)
+                .map_err(|error| anyhow::anyhow!("bundle installation failed: {error}"))?;
+
+            println!(
+                "✅ Installed signed {} bundle v{} ({} item(s))",
+                verified.kind, verified.version, item_count
+            );
+            println!("   Key:     {}", verified.keyid);
+            println!("   Expires: {}", verified.expires_at_rfc3339());
+            println!("   Store:   {}", store.root().display());
+            if let Some(previous) = outcome.previous_version {
+                println!("   Replaced v{previous}; previous bundle retained as last-known-good");
+            }
+            Ok(())
+        }
+        DbSubcommand::Verify(verify) => {
+            let trust = TrustStore::load(args.keyring.as_deref())
+                .map_err(|error| anyhow::anyhow!("failed to load bundle trust store: {error}"))?;
+            let bytes =
+                aegix_core::read_bytes_bounded(&verify.bundle, aegix_bundle::MAX_ENVELOPE_BYTES)
+                    .map_err(|error| {
+                        anyhow::anyhow!(
+                            "failed to read bundle '{}': {error}",
+                            verify.bundle.display()
+                        )
+                    })?;
+            let verified = verify_bundle(&bytes, &trust, &ctx)
+                .map_err(|error| anyhow::anyhow!("bundle verification failed: {error}"))?;
+            let item_count = validate_bundle_payload(&verified)?;
+            let store = bundle_store(args.store.as_deref())?;
+            let previous = store
+                .check_upgrade(&verified)
+                .map_err(|error| anyhow::anyhow!("bundle anti-rollback check failed: {error}"))?;
+            println!(
+                "✅ Verified signed {} bundle v{} ({} item(s))",
+                verified.kind, verified.version, item_count
+            );
+            println!("   Key:     {}", verified.keyid);
+            println!("   Expires: {}", verified.expires_at_rfc3339());
+            if let Some(previous) = previous {
+                println!("   Would upgrade installed v{}", previous.version);
+            } else {
+                println!("   No installed {} bundle to upgrade", verified.kind);
+            }
+            Ok(())
+        }
+        DbSubcommand::Status => {
+            let store = bundle_store(args.store.as_deref())?;
+            let state = store
+                .read_state()
+                .map_err(|error| anyhow::anyhow!("failed to read bundle state: {error}"))?;
+            println!("📦 Aegix content bundle store: {}", store.root().display());
+            if state.bundles.is_empty() {
+                let embedded = VulnerabilityDatabase::embedded().advisories().len();
+                println!(
+                    "   No signed content bundles installed (using embedded catalog: {embedded} advisories)."
+                );
+                return Ok(());
+            }
+            for record in state.bundles.values() {
+                let expired = time::OffsetDateTime::parse(
+                    &record.expires_at,
+                    &time::format_description::well_known::Rfc3339,
+                )
+                .map(|expires| now >= expires)
+                .unwrap_or(true);
+                println!(
+                    "   {} v{} | key {} | expires {}{}",
+                    record.kind,
+                    record.version,
+                    record.keyid,
+                    record.expires_at,
+                    if expired { " (EXPIRED)" } else { "" }
+                );
+                println!("      content sha256:  {}", record.content_sha256);
+                println!("      envelope sha256: {}", record.envelope_sha256);
+                println!("      installed:       {}", record.installed_at);
+                if let Some(previous) = record.previous_version {
+                    println!(
+                        "      last-known-good: v{previous} ({})",
+                        record
+                            .previous_bundle_file
+                            .as_deref()
+                            .unwrap_or("unknown file")
+                    );
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Load the installed signed advisory database when present and valid;
+/// otherwise fall back to the embedded catalog with a clear warning.
+fn installed_sca_database() -> VulnerabilityDatabase {
+    match try_load_installed_sca_database() {
+        Ok(Some(database)) => database,
+        Ok(None) => VulnerabilityDatabase::embedded(),
+        Err(error) => {
+            eprintln!("warning: ignoring installed advisory bundle: {error}");
+            VulnerabilityDatabase::embedded()
+        }
+    }
+}
+
+fn try_load_installed_sca_database() -> anyhow::Result<Option<VulnerabilityDatabase>> {
+    use aegix_bundle::{BundleKind, BundleStore, TrustStore, VerifyContext};
+
+    let root = BundleStore::default_dir()
+        .map_err(|error| anyhow::anyhow!("cannot resolve bundle store: {error}"))?;
+    let store = BundleStore::new(root);
+    let state = store
+        .read_state()
+        .map_err(|error| anyhow::anyhow!("invalid bundle state: {error}"))?;
+    if !state.bundles.contains_key(BundleKind::Advisories.as_str()) {
+        return Ok(None);
+    }
+    let trust = TrustStore::load(None)
+        .map_err(|error| anyhow::anyhow!("cannot load bundle trust store: {error}"))?;
+    let ctx = VerifyContext::current(env!("CARGO_PKG_VERSION"));
+    let loaded = store
+        .load_active_verified(BundleKind::Advisories, &trust, &ctx, true)
+        .map_err(|error| anyhow::anyhow!("installed bundle failed verification: {error}"))?
+        .ok_or_else(|| anyhow::anyhow!("state references a missing advisories bundle"))?;
+    if loaded.expired {
+        eprintln!(
+            "warning: installed advisory bundle v{} expired at {}; using last-known-good data (run `aegix db update`)",
+            loaded.record.version, loaded.record.expires_at
+        );
+    }
+    let database = parse_advisory_bundle(&loaded.verified.content).map_err(|error| {
+        anyhow::anyhow!("installed advisory bundle has invalid content: {error}")
+    })?;
+    Ok(Some(database))
 }
 
 fn write_machine_output(payload: &str, path: Option<&Path>) -> anyhow::Result<()> {
@@ -1462,7 +1752,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Some(Commands::Audit(args)) => {
             let target_path = Path::new(&args.target);
-            let sca_engine = ScaEngine::new();
+            let sca_engine = ScaEngine::with_database(installed_sca_database());
             let report = sca_engine.scan(target_path).await?;
 
             let output = resolve_machine_output(
@@ -1573,6 +1863,9 @@ async fn main() -> anyhow::Result<()> {
                     println!("{:-<80}", "");
                 }
             }
+        }
+        Some(Commands::Db(args)) => {
+            run_db(&args).await?;
         }
         Some(Commands::Scope(args)) => match args.command {
             ScopeCommands::Sign(args) => {

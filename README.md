@@ -47,7 +47,7 @@ All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in t
 | **CLI & Process Supervisor** | Module 02 | **IMPLEMENTED ✅** | `aegix-cli` / `aegix-proc`, process group supervision, 10 MB buffer bounds, Figment config |
 | **Universal Security Bus** | Module 03 | **IMPLEMENTED ✅** | `aegix-core`, OASIS SARIF v2.1.0, OCSF v1.3.0, SHA-256 fingerprints, baselines & inline suppressions |
 | **In-Process SAST Engine** | Module 04 | **IMPLEMENTED ✅** | `aegix-sast`, linear $O(n)$ DFA regex scanner (SQLi, CMDi, Secrets, Path, Crypto), parallel walker |
-| **SCA & Supply Chain** | Module 05 | **IMPLEMENTED ✅** | `aegix-sca`, Cargo/npm lockfile and PyPI requirements parsing, CycloneDX v1.5 & SPDX v2.3 SBOM, embedded advisory engine |
+| **SCA & Supply Chain** | Module 05 | **IMPLEMENTED ✅** | `aegix-sca`, Cargo/npm lockfile and PyPI requirements parsing, CycloneDX v1.5 & SPDX v2.3 SBOM, embedded advisory engine, signed versioned advisory bundles (`aegix db`) |
 | **Secret Detection Engine** | Module 06 | **IMPLEMENTED ✅** | `aegix-secret`, Shannon entropy analysis, multi-provider credential rules (AWS, GitHub, Stripe, OpenAI, Slack, Keys), surgical masking |
 | **Container & OCI Security** | Module 07 | **IMPLEMENTED ✅** | `aegix-container`, static Dockerfile linter (8 rules), OCI/tar package & config analysis |
 | **Network Recon & Scope Gate** | Module 08 | **IMPLEMENTED ✅** | `aegix-net`, HMAC Proof-of-Authorization, fail-closed DNS `PinnedTarget`, per-port scope validation, async TCP scanner, banner grabber, Nmap adapter |
@@ -335,6 +335,15 @@ Parses Cargo and npm lockfiles plus pip `requirements*.txt` (`RUSTSEC` / `GHSA`)
 ```bash
 ./target/release/aegix audit tests/fixtures/vulnerable-supply-chain
 ./target/release/aegix report tests/fixtures/vulnerable-app
+```
+
+Signed, versioned advisory bundles can be verified and installed without rebuilding Aegix. `aegix audit` uses the verified installed bundle when present and falls back to the embedded catalog:
+
+```bash
+./target/release/aegix db verify --bundle advisories-v2.dsse.json
+./target/release/aegix db update --bundle advisories-v2.dsse.json   # offline import
+./target/release/aegix db update --url https://mirror.example/advisories-v2.dsse.json
+./target/release/aegix db status
 ```
 
 <p align="center">

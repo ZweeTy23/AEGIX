@@ -6,6 +6,7 @@
 //! Provides dependency parsing (Cargo, npm, pip requirements), standard CycloneDX and SPDX SBOM generation,
 //! and semver-based OSV vulnerability matching.
 
+pub mod bundle;
 pub mod db;
 pub mod engine;
 pub mod error;
@@ -14,6 +15,7 @@ pub mod parsers;
 pub mod sbom;
 pub mod traits;
 
+pub use bundle::parse_advisory_bundle;
 pub use db::VulnerabilityDatabase;
 pub use engine::ScaEngine;
 pub use error::ScaError;

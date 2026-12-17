@@ -17,4 +17,7 @@ pub enum ScaError {
 
     #[error("Serialization error: {0}")]
     Serialization(#[from] serde_json::Error),
+
+    #[error("Invalid content bundle: {0}")]
+    InvalidBundleContent(String),
 }

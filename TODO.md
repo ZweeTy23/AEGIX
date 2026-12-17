@@ -54,7 +54,9 @@ These items address core credibility, developer adoption primitives, parser robu
 - [x] **Module 13: CI/CD Pipeline & SLSA Provenance (`aegix-pipeline` / `aegix-pipeline`):** GitHub Actions & GitLab CI workflow auditor, DSSE envelope unwrapper, and SLSA v0.2/v1.0 provenance verifier.
 - [x] **Module 14: Mobile Security (`aegix-mobile` / `aegix-mobile`):** Android APK (`AndroidManifest.xml`, `network_security_config.xml`) & iOS IPA (`Info.plist`, `*.entitlements`) static security auditor, AXML / binary plist ingestion, and MASVS/OWASP rules engine.
 - [x] **Module 15: Threat Modeling & ATT&CK Matrix (`aegix-threat` / `aegix-threat`):** Automated MITRE ATT&CK Enterprise/Cloud/Mobile/Container matrix mapping, STRIDE classification, asymptotic saturation scoring, and ATT&CK Navigator v4.5/v5.0 layer export.
-- [ ] **Live Vulnerability Advisory Sync:** Automated synchronization with live OSV.dev and GitHub Security Advisories.
+- [ ] **Live Vulnerability Advisory Sync:** Automated synchronization with live OSV.dev and GitHub Security Advisories. *Signed offline/mirror advisory bundles and `aegix db update|status|verify` landed as the trust foundation; live feed sync and canary rollout automation remain open.*
+- [x] **Signed Content Bundle Foundation (`aegix-bundle`):** DSSE/Ed25519 envelopes with compiled pinned root key `aegix-bundle-root-2026a`, key rotation/revocation and validity windows independent of the pipeline keyring, strict advisory content schema, anti-rollback/replay rejection, expiry and minimum-binary checks, bounded atomic store with last-known-good copy, offline `--bundle` and HTTPS `--url` import, and `aegix audit` consumption with embedded fallback.
+- [ ] **Content Bundle Supply Chain & Additional Kinds:** reproducible/SLSA-attested bundle publication and SBOM, canary/staged rollout, signing workflow, and strict content schemas for SAST/secret/IaC rules (non-advisory kinds currently fail closed).
 - [ ] **Verified Secret Liveness Checks:** Optional safe active API verification (`--verify-secrets`) to test if discovered keys are active.
 
 ### Phase 1.5: The Autonomous Differentiators (Modules 16–19)
@@ -197,7 +199,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 - [ ] **Stubs, Gaps & Dead Code (P2 product depth):**
   - [x] Replaced `chrono` with the maintained `time` crate (v1.1).
   - [x] Replaced `serde_yaml`/`unsafe-libyaml` with `serde_norway` (v1.1).
-  - SCA ships 9 hardcoded advisories and parses pinned pip `requirements*.txt`; it still lacks Poetry/Pipfile lockfiles and Go modules. SARIF findings point at the correct file but still use line 1 because dependency parsers do not record package line hints.
+  - SCA ships 9 embedded advisories, parses pinned pip `requirements*.txt`, and can consume signed, versioned advisory bundles via `aegix db`; it still lacks Poetry/Pipfile lockfiles, Go modules, and live OSV/GHSA sync. SARIF findings point at the correct file but still use line 1 because dependency parsers do not record package line hints.
   - Container OCI does not traverse layer tarballs (returns 0 packages on real images).
   - `process.timeout_seconds` and `process.max_output_bytes` now limit supervised nuclei, nmap, and Schemathesis runs; internal Cargo metadata parsing keeps its own fixed ceiling. `reporting.sarif_enabled` and `reporting.output_file` are wired to scan/audit machine output.
 
@@ -218,7 +220,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 #### 6. The Gap, Translated into Dev Language
 | What a dev wants | Aegix today | What to build |
 | :--- | :--- | :--- |
-| **"Catch the CVE in my dependencies"** | 6 hardcoded advisories, no live feed | Live OSV/GHSA sync with offline cache |
+| **"Catch the CVE in my dependencies"** | 9 embedded advisories plus signed advisory bundles via `aegix db`, no live feed | Live OSV/GHSA sync with offline cache and staged bundle rollout |
 | **"Don't waste my time with false alarms"** | Regex SAST, off-by-one lines, colliding fingerprints | Syntax-aware rules, dedupe, confidence-gated defaults |
 | **"Tell me how to fix it"** | `aegix fix` exists but unproven | Verified syntax-preserving patches + generated tests |
 | **"Install it in 10 seconds"** | Build from source only | Prebuilt binaries, package managers, pre-commit hook |
@@ -242,7 +244,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 - Reconcile `SECURITY_MODEL.md` and `README.md` with factual architecture.
 
 #### Phase 1: Detection Depth & Scanner Soundness (P1 — Product Value)
-- **SCA Overhaul:** Live OSV.dev and GHSA synchronization with local offline cache and timestamp; expand embedded advisory catalog; add Poetry/Pipfile and Go module support; fix direct vs transitive heuristics.
+- **SCA Overhaul:** Live OSV.dev and GHSA synchronization with local offline cache and timestamp; expand embedded advisory catalog; add Poetry/Pipfile and Go module support; fix direct vs transitive heuristics. *Signed advisory bundle trust foundation (`aegix-bundle`, `aegix db`, strict bundle schema, anti-rollback store) is implemented; live sync remains open.*
 - **Syntax-Aware SAST:** Move beyond pure regex by leveraging tokenizer/AST state machines; implement inter-procedural taint propagation; fix line number calculation and suppression collisions.
 - **Secret Verification:** Provider-specific checksum validation (AWS AKIA, GitHub, Stripe); multi-line PEM handling; reduce masked-character leakage.
 - **Container Scanning:** Traverse `manifest.json` and nested layer tarballs with streaming decompression limits.
@@ -348,7 +350,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
   | :--- | :--- | :--- | :--- |
   | SAST | `aegix scan` | Regex rules for SQLi, CMDi, hardcoded secrets, path traversal, weak crypto; inline suppression; baseline; SARIF/JSON | Regex-only; no interprocedural taint in SAST yet |
   | Secret detection | `aegix scan --secrets-only` | Shannon entropy + provider patterns (AWS, GitHub, Stripe, OpenAI, Slack, PEM); masking | No safe liveness verification yet |
-  | SCA & SBOM | `aegix audit` | Cargo/npm lockfile and pip requirements parsing; CycloneDX v1.5 & SPDX v2.3; semver OSV matching | Embedded advisory catalog only; no live OSV/GHSA sync |
+  | SCA & SBOM | `aegix audit` | Cargo/npm lockfile and pip requirements parsing; CycloneDX v1.5 & SPDX v2.3; semver OSV matching; signed advisory bundles (`aegix db`) | No live OSV/GHSA sync; only advisory bundle kind has schema validation |
   | Container | `aegix scan --container-only` | Dockerfile linter (8 rules); OCI/tar package discovery | Real OCI layer traversal incomplete |
   | Network recon | `aegix recon` | HMAC scope gate, TCP scan, banner grab, Nmap adapter | TCP connect scan only; Nmap adapter requires the external binary |
   | DAST | `aegix dast` | Security headers, sensitive endpoints, reflection, redirect validation, Nuclei adapter | No authenticated scan policy yet; Nuclei adapter requires the external binary |
