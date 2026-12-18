@@ -324,11 +324,15 @@ section 3.3. Do not move the `v1.0.0` or `v1.0.1` tags.
 `v1.1.0` was tagged at `3b3d3dd` and published on 2026-12-10 after the
 four-platform build, signing, SBOM, provenance, installer, and container checks
 succeeded. AEGIX-20 through AEGIX-22 are fixed on `main` after that tag and are
-**not** part of the published `v1.1.0` artifacts; they ship in `v1.1.1` after
-the same gates pass. Keep the release-gate rule in
+**not** part of the published `v1.1.0` artifacts. Keep the release-gate rule in
 `DECEMBER_PLAN.md`: if a new P0 is discovered, delay the release. Do not
 describe this self-audit as an independent audit, and do not claim SOC 2 or ISO
 certification.
+
+`v1.1.1` was tagged at `e7cb2da` and published on 2026-12-18 after the
+four-platform builds, signing, SBOM, provenance, and container image workflows
+succeeded. Its release assets and manifest matched the published SHA-256
+checksums. Do not move the `v1.1.1` tag.
 
 The next assurance steps are:
 
