@@ -6,6 +6,8 @@ All notable changes to Aegix are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-18
+
 ### Security
 
 - `aegix risk` now reads workspace `Cargo.toml` files and `Cargo.lock`
@@ -192,6 +194,7 @@ All notable changes to Aegix are documented here. The format follows
 - Mandatory HMAC scope gates for network and dynamic scanning.
 - Apache-2.0 license, DCO enforcement, code of conduct, and security policy.
 
+[1.1.1]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v1.1.1
 [1.1.0]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v1.1.0
 [1.0.1]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v1.0.1
 [1.0.0]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v1.0.0

@@ -1,7 +1,8 @@
 # Aegix Self-Audit — December 2026
 
-**Status:** pre-1.1 self-assessment  
-**Date:** 2026-12-10  
+**Status:** pre-1.1.1 self-assessment
+
+**Date:** 2026-12-18
 **Scope:** the Rust workspace in this repository, including the `aegix` CLI, the
 MCP server, all scanning engines, parsers, report generators, and CI workflows.
 
@@ -80,13 +81,13 @@ for known-bad inputs and zero findings for known-good inputs.
 
 ## 3. Verification results
 
-Run from the repository root on 2026-12-10:
+Run from the repository root on 2026-12-18:
 
 | Check | Command | Result |
 | :--- | :--- | :--- |
 | Formatting | `cargo fmt --all --check` | pass |
 | Lints | `cargo clippy --workspace --all-targets -- -D warnings` | pass |
-| Tests | `cargo test --workspace` | 506 passed, 0 failed, 2 ignored |
+| Tests | `cargo test --workspace` | 526 passed, 0 failed, 2 ignored |
 | Advisories / licenses / bans / sources | `cargo deny check` | pass |
 | RustSec audit | `cargo audit` | no vulnerabilities or unmaintained-dependency notices |
 | Rule fixtures | `cargo test -p aegix-sast -p aegix-secret -p aegix-container -p aegix-dast --test fixture_matrix_test` | pass |
@@ -224,7 +225,7 @@ Rerun evidence against the fixed binary:
 This remains a maintainer static review plus targeted proofs-of-concept, not an
 independent penetration test.
 
-### 3.6 Post-release review hardening (unreleased)
+### 3.6 Post-release review hardening (v1.1.1)
 
 The fresh review left two residual issues and one latent hardening note. All
 were fixed on `main` after the `v1.1.0` tag and are **not** part of the
@@ -323,8 +324,8 @@ section 3.3. Do not move the `v1.0.0` or `v1.0.1` tags.
 `v1.1.0` was tagged at `3b3d3dd` and published on 2026-12-10 after the
 four-platform build, signing, SBOM, provenance, installer, and container checks
 succeeded. AEGIX-20 through AEGIX-22 are fixed on `main` after that tag and are
-**not** part of the published `v1.1.0` artifacts; ship them in the next patch
-release only after the same gates pass. Keep the release-gate rule in
+**not** part of the published `v1.1.0` artifacts; they ship in `v1.1.1` after
+the same gates pass. Keep the release-gate rule in
 `DECEMBER_PLAN.md`: if a new P0 is discovered, delay the release. Do not
 describe this self-audit as an independent audit, and do not claim SOC 2 or ISO
 certification.

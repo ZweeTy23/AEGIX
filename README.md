@@ -39,7 +39,7 @@
 All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in the Rust workspace and wired into the `aegix` CLI and MCP server. “Implemented” means the module is wired and tested; the supported scope and the coverage gaps are listed in [What Aegix Is and Is Not](WHAT_AEGIX_IS.md).
 
 > [!IMPORTANT]
-> **Security Hardening Status:** The Critical self-audit findings (`C1–C4`), High-severity findings (`H5`–`H11`), and the systemic P1 trust-hardening pass are closed. The proof gate is complete: paired rule fixtures, parser fuzz smoke targets, `cargo-audit` / `cargo-deny` CI, a dogfood scan, and a December 2026 self-audit. The signed `v1.0.0` artifacts are published. `v1.1.0` is prepared and closes the December 2026 whole-codebase review findings (AEGIX-13 through AEGIX-18), including Cargo-config subprocess execution, YAML alias bombs, auto-discovered output paths, unbounded report reads, and symlinked report writes. Progress is tracked in [TODO.md](TODO.md); open risks are listed in the [self-audit](SECURITY_AUDIT.md).
+> **Security Hardening Status:** The Critical self-audit findings (`C1–C4`), High-severity findings (`H5`–`H11`), and the systemic P1 trust-hardening pass are closed. The proof gate is complete: paired rule fixtures, parser fuzz smoke targets, `cargo-audit` / `cargo-deny` CI, a dogfood scan, and a December 2026 self-audit. Signed release artifacts are published. `v1.1.1` is the current patch release and closes the post-release hardening findings (AEGIX-20 through AEGIX-22): bounded Cargo graph reads, symlink-safe `aegix fix` writes, bounded trusted-keyring reads, and UTF-8-safe secret masking. Progress is tracked in [TODO.md](TODO.md); open risks are listed in the [self-audit](SECURITY_AUDIT.md).
 
 | Capability | Module | Status | Deliverables & Interfaces |
 | :--- | :--- | :---: | :--- |
@@ -226,7 +226,7 @@ Aegix includes a test fixture application so you can test vulnerability discover
 
 **Terminal Output:**
 ```text
-🛡️  Aegix Scanner v1.1.0
+🛡️  Aegix Scanner v1.1.1
 Target: tests/fixtures/vulnerable-app
 --------------------------------------------------------------------------------
 Found 6 security alert(s):
