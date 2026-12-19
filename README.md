@@ -91,7 +91,7 @@ Aegix is a vulnerability intelligence and autonomous remediation platform writte
 ┌────────────────────────────────────────────────────────────────────────┐
 │             INTELLIGENCE ENGINE & ATTACK SURFACE DISCOVERY             │
 │   - Application Architecture & Endpoint Detector                       │
-│   - Semantic Taint Analyzer (Sources ➔ Sanitizers ➔ Sinks)             │
+│   - Semantic Taint Analyzer (Sources ➔ Sanitizers ➔ Sinks)            │
 │   - Modern API & Dynamic Security Validator                            │
 │   - Universal SARIF v2.1.0 & OCSF Security Bus                         │
 └───────────────────────────────────┬────────────────────────────────────┘
@@ -99,9 +99,9 @@ Aegix is a vulnerability intelligence and autonomous remediation platform writte
                                     ▼
 ┌────────────────────────────────────────────────────────────────────────┐
 │            CORRELATION ENGINE & ATTACK PATH GRAPH (DAG)                │
-│   - In-Memory Graph Engine (Code ➔ Cloud ➔ Network ➔ Identity)         │
+│   - In-Memory Graph Engine (Code ➔ Cloud ➔ Network ➔ Identity)        │
 │   - Reachability Checker (Call Graph Call-Path Verifier)               │
-│   - Tri-Factor Prioritizer: CVSS × EPSS (Threat Intel) × Reachability │
+│   - Tri-Factor Prioritizer: CVSS × EPSS (Threat Intel) × Reachability  │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │ Prioritized, Verified Exploit Paths
                                     ▼
