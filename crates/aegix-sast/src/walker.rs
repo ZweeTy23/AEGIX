@@ -38,7 +38,7 @@ fn is_excluded(entry: &DirEntry, excluded_patterns: &[String]) -> bool {
 }
 
 /// Checks if a file path matches allowed source code extensions.
-pub(crate) fn is_supported_source(path: &Path, allowed_extensions: &[String]) -> bool {
+pub fn is_supported_source(path: &Path, allowed_extensions: &[String]) -> bool {
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         let ext_lower = ext.to_ascii_lowercase();
         allowed_extensions

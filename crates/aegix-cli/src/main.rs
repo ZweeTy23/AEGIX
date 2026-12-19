@@ -31,6 +31,8 @@ use tracing::Level;
 use tracing_subscriber::FmtSubscriber;
 use url::Url;
 
+mod staged;
+
 #[derive(Parser, Debug)]
 #[command(
     name = "aegix",
@@ -175,6 +177,10 @@ pub struct ScanArgs {
     /// Exclude a file or directory path component from the scan (repeatable)
     #[arg(long, value_name = "PATTERN", action = clap::ArgAction::Append)]
     pub exclude: Vec<String>,
+
+    /// Only scan files staged in the git index (for pre-commit hooks)
+    #[arg(long)]
+    pub staged: bool,
 }
 
 #[derive(Args, Debug, PartialEq, Eq)]
@@ -1211,28 +1217,49 @@ async fn main() -> anyhow::Result<()> {
             let run_secrets = !args.no_secrets && !args.container_only;
             let run_container = !args.no_container && !args.secrets_only;
 
-            let mut sast_findings = Vec::new();
-            let sast_engine = NativeRuleEngine::default();
-
-            if run_sast {
-                let mut ctx = ScanContext::new(&args.path);
-                ctx.excluded_paths.extend(args.exclude.iter().cloned());
-                if let Some(ref sev) = args.min_severity {
-                    ctx = ctx.with_min_severity(Some(sev.clone()));
-                }
-                sast_findings = sast_engine.analyze(&ctx).await?;
+            if args.staged && args.container_only {
+                anyhow::bail!(
+                    "--staged cannot be combined with --container-only: staged scanning covers source and secret findings"
+                );
             }
 
+            let mut sast_findings = Vec::new();
+            let sast_engine = NativeRuleEngine::default();
             let secret_engine = SecretEngine::default().with_excluded_paths(args.exclude.clone());
             let mut secret_findings = Vec::new();
-            if run_secrets {
-                let raw_secrets = secret_engine.scan_path(&args.path).await?;
-                secret_findings = secret_engine.to_sarif(&raw_secrets);
+
+            if args.staged {
+                let (staged_sast, staged_secrets) = staged::scan_staged(
+                    &args.path,
+                    &args.exclude,
+                    args.min_severity.as_deref(),
+                    &sast_engine,
+                    &secret_engine,
+                    run_sast,
+                    run_secrets,
+                )
+                .await?;
+                sast_findings = staged_sast;
+                secret_findings = staged_secrets;
+            } else {
+                if run_sast {
+                    let mut ctx = ScanContext::new(&args.path);
+                    ctx.excluded_paths.extend(args.exclude.iter().cloned());
+                    if let Some(ref sev) = args.min_severity {
+                        ctx = ctx.with_min_severity(Some(sev.clone()));
+                    }
+                    sast_findings = sast_engine.analyze(&ctx).await?;
+                }
+
+                if run_secrets {
+                    let raw_secrets = secret_engine.scan_path(&args.path).await?;
+                    secret_findings = secret_engine.to_sarif(&raw_secrets);
+                }
             }
 
             let container_engine = ContainerEngine::new();
             let mut container_sarif = Vec::new();
-            if run_container {
+            if run_container && !args.staged {
                 let path_str = args.path.to_string_lossy();
                 if path_str.ends_with(".tar")
                     || path_str.ends_with(".tar.gz")
