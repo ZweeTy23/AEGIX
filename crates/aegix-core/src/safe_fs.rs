@@ -18,7 +18,8 @@
 //! a FIFO, or read an unbounded file into memory. Every direct file read goes
 //! through this module:
 //!
-//! - `O_NOFOLLOW` on Unix (with a metadata fallback elsewhere) rejects symlinks.
+//! - `O_NOFOLLOW` on Unix and `FILE_FLAG_OPEN_REPARSE_POINT` on Windows reject
+//!   symlinks/reparse points at open time instead of following them.
 //! - Only regular files are accepted; devices, sockets, and FIFOs are rejected.
 //! - Reads are capped at the caller's limit even if the file grows after the
 //!   initial metadata check.
@@ -26,6 +27,9 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 
 /// Default ceiling for a single source/config file (10 MiB).
 pub const DEFAULT_MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
@@ -62,9 +66,18 @@ pub fn open_regular_nofollow(path: &Path) -> io::Result<File> {
         }
     }
 
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Open the reparse point itself instead of its target. A link swapped
+        // in after the pre-open check therefore cannot redirect the read; the
+        // post-open metadata check rejects it as a non-regular file.
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+
     let file = options.open(path)?;
     let metadata = file.metadata()?;
-    if !metadata.file_type().is_file() {
+    if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
         return Err(invalid_data(format!(
             "refusing to read non-regular file: {}",
             path.display()
@@ -217,7 +230,7 @@ pub fn write_file_within(root: &Path, path: &Path, contents: &[u8]) -> io::Resul
     match std::fs::symlink_metadata(&destination) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             // Remove the link itself; never write through it.
-            std::fs::remove_file(&destination)?;
+            remove_symlink(&destination)?;
         }
         Ok(metadata) if !metadata.file_type().is_file() => {
             return Err(invalid_data(format!(
@@ -239,9 +252,117 @@ pub fn write_file_within(root: &Path, path: &Path, contents: &[u8]) -> io::Resul
         options.custom_flags(libc::O_NOFOLLOW);
     }
 
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // A link swapped in after the metadata check must not redirect the
+        // truncating open to its target; open the reparse point itself.
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+
     let mut file = options.open(&destination)?;
+    let metadata = file.metadata()?;
+    if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
+        return Err(invalid_data(format!(
+            "refusing to write non-regular output file: {}",
+            destination.display()
+        )));
+    }
     file.write_all(contents)?;
     Ok(())
+}
+
+/// Removes a symlink, directory symlink, or Windows junction itself without
+/// touching its target. Returns an error if `path` is not a symlink.
+pub fn remove_symlink(path: &Path) -> io::Result<()> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    if !metadata.file_type().is_symlink() {
+        return Err(invalid_data(format!(
+            "refusing to remove non-symlink: {}",
+            path.display()
+        )));
+    }
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            // Windows removes directory symlinks and junctions with
+            // `remove_dir`; trying it only for links keeps a real directory
+            // from ever being removed here.
+            #[cfg(windows)]
+            {
+                match std::fs::remove_dir(path) {
+                    Ok(()) => Ok(()),
+                    Err(_) => Err(error),
+                }
+            }
+            #[cfg(not(windows))]
+            Err(error)
+        }
+    }
+}
+
+/// Atomically replace `destination` with `source` on the same filesystem.
+///
+/// Unix `rename(2)` replaces an existing regular file atomically. Windows
+/// rename replacement varies by Rust version and filesystem, so if the direct
+/// rename fails the existing destination is moved aside, restored if the swap
+/// fails, and removed only after the new file is in place. Callers must keep
+/// both paths in the same directory/filesystem.
+pub fn replace_file(source: &Path, destination: &Path) -> io::Result<()> {
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(source, destination)
+    }
+
+    #[cfg(windows)]
+    {
+        match std::fs::rename(source, destination) {
+            Ok(()) => Ok(()),
+            Err(first_error) => {
+                let metadata = match std::fs::symlink_metadata(destination) {
+                    Ok(metadata) => metadata,
+                    Err(_) => return Err(first_error),
+                };
+                if metadata.is_dir() {
+                    return Err(first_error);
+                }
+
+                let parent = destination.parent().unwrap_or_else(|| Path::new("."));
+                let name = destination
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("file");
+                let mut backup = None;
+                for attempt in 0..100u32 {
+                    let candidate = parent.join(format!(
+                        ".{name}.replace.{}.{attempt}.tmp",
+                        std::process::id()
+                    ));
+                    if std::fs::symlink_metadata(&candidate).is_err() {
+                        backup = Some(candidate);
+                        break;
+                    }
+                }
+                let backup = match backup {
+                    Some(path) => path,
+                    None => return Err(first_error),
+                };
+
+                std::fs::rename(destination, &backup)?;
+                match std::fs::rename(source, destination) {
+                    Ok(()) => {
+                        let _ =
+                            std::fs::remove_file(&backup).or_else(|_| std::fs::remove_dir(&backup));
+                        Ok(())
+                    }
+                    Err(error) => {
+                        let _ = std::fs::rename(&backup, destination);
+                        Err(error)
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Returns true only for a regular file that is not a symlink.
@@ -430,6 +551,62 @@ mod tests {
             "generated"
         );
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn replace_file_replaces_existing_destination() {
+        let dir = temp_dir("replace");
+        let source = dir.join("source.tmp");
+        let destination = dir.join("destination.json");
+        std::fs::write(&source, b"new").unwrap();
+        std::fs::write(&destination, b"old").unwrap();
+
+        replace_file(&source, &destination).unwrap();
+
+        assert_eq!(std::fs::read(&destination).unwrap(), b"new");
+        assert!(!source.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn replace_file_creates_missing_destination() {
+        let dir = temp_dir("replace-new");
+        let source = dir.join("source.tmp");
+        let destination = dir.join("destination.json");
+        std::fs::write(&source, b"new").unwrap();
+
+        replace_file(&source, &destination).unwrap();
+
+        assert_eq!(std::fs::read(&destination).unwrap(), b"new");
+        assert!(!source.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remove_symlink_removes_link_only() {
+        let dir = temp_dir("remove-link");
+        let target_file = dir.join("target.txt");
+        std::fs::write(&target_file, b"keep").unwrap();
+        let file_link = dir.join("file-link");
+        std::os::unix::fs::symlink(&target_file, &file_link).unwrap();
+
+        remove_symlink(&file_link).unwrap();
+        assert!(std::fs::symlink_metadata(&file_link).is_err());
+        assert_eq!(std::fs::read(&target_file).unwrap(), b"keep");
+
+        let target_dir = dir.join("target-dir");
+        std::fs::create_dir_all(&target_dir).unwrap();
+        let dir_link = dir.join("dir-link");
+        std::os::unix::fs::symlink(&target_dir, &dir_link).unwrap();
+
+        remove_symlink(&dir_link).unwrap();
+        assert!(std::fs::symlink_metadata(&dir_link).is_err());
+        assert!(target_dir.is_dir());
+
+        assert!(remove_symlink(&target_file).is_err());
+        assert!(target_file.is_file());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

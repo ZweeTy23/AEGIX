@@ -28,6 +28,9 @@ jobs:
           - os: macos-15
             target: aarch64-apple-darwin
             cross: false
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            cross: false
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,6 +55,7 @@ jobs:
         run: cargo build --release --locked -p aegix-cli
 
       - name: Build Target Binary
+        shell: bash
         run: |
           if [ "${{ matrix.cross }}" = "true" ]; then
             cross build --release --locked -p aegix-cli --target "${{ matrix.target }}"
@@ -60,10 +64,15 @@ jobs:
           fi
 
       - name: Package Release Archive
+        shell: bash
         run: |
           mkdir -p dist
-          ./target/release/aegix dist build \
-            --binary "target/${{ matrix.target }}/release/aegix" \
+          PACKAGER="./target/release/aegix"
+          if [ -f "${PACKAGER}.exe" ]; then PACKAGER="${PACKAGER}.exe"; fi
+          BINARY="target/${{ matrix.target }}/release/aegix"
+          if [ -f "${BINARY}.exe" ]; then BINARY="${BINARY}.exe"; fi
+          "$PACKAGER" dist build \
+            --binary "$BINARY" \
             --triple "${{ matrix.target }}" \
             --output "dist/aegix-${{ matrix.target }}.tar.gz" \
             --include LICENSE \

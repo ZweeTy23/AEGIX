@@ -7,8 +7,45 @@ use aegix_dist::{
     PackageGenerator, PackageMetadata, ReleaseVerifier, TargetTriple,
 };
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
+use std::path::Path;
 use std::process::Command;
+
+/// Parse a `.tar.gz` produced by `aegix dist build` without depending on an
+/// external `tar` binary, so the test runs on Windows as well as Unix.
+fn read_tar_gz_entries(path: &Path) -> Vec<(String, Vec<u8>)> {
+    let file = File::open(path).expect("open archive");
+    let mut decoder = flate2::read::GzDecoder::new(file);
+    let mut bytes = Vec::new();
+    decoder.read_to_end(&mut bytes).expect("decompress archive");
+
+    let mut entries = Vec::new();
+    let mut offset = 0usize;
+    while offset + 512 <= bytes.len() {
+        let header = &bytes[offset..offset + 512];
+        if header.iter().all(|&byte| byte == 0) {
+            break;
+        }
+
+        let name_end = header[..100]
+            .iter()
+            .position(|&byte| byte == 0)
+            .unwrap_or(100);
+        let name = String::from_utf8_lossy(&header[..name_end]).into_owned();
+        let size_field = std::str::from_utf8(&header[124..136]).expect("ustar size field");
+        let size = usize::from_str_radix(size_field.trim_matches('\0').trim(), 8)
+            .expect("octal ustar size");
+
+        offset += 512;
+        let end = offset
+            .checked_add(size)
+            .expect("archive entry size overflow");
+        assert!(end <= bytes.len(), "truncated archive entry: {name}");
+        entries.push((name, bytes[offset..end].to_vec()));
+        offset = end + (512 - (size % 512)) % 512;
+    }
+    entries
+}
 
 #[test]
 fn test_cli_dist_packaging_and_manifest_workflow() {
@@ -85,24 +122,14 @@ fn test_cli_dist_build_includes_documentation_and_license() {
         String::from_utf8_lossy(&output.stderr)
     );
 
-    let listing = Command::new("tar")
-        .args(["-tzf"])
-        .arg(&archive_path)
-        .output()
-        .expect("list archive");
-    assert!(listing.status.success());
-    let listing = String::from_utf8_lossy(&listing.stdout);
-    assert!(listing.lines().any(|line| line == "aegix"));
-    assert!(listing.lines().any(|line| line == "LICENSE"));
-
-    let license = Command::new("tar")
-        .args(["-xOzf"])
-        .arg(&archive_path)
-        .arg("LICENSE")
-        .output()
-        .expect("extract license");
-    assert!(license.status.success());
-    assert_eq!(license.stdout, b"Apache License 2.0");
+    let entries = read_tar_gz_entries(&archive_path);
+    assert!(entries.iter().any(|(name, _)| name == "aegix"));
+    assert!(entries.iter().any(|(name, _)| name == "LICENSE"));
+    let license = entries
+        .iter()
+        .find(|(name, _)| name == "LICENSE")
+        .expect("LICENSE entry in archive");
+    assert_eq!(license.1, b"Apache License 2.0");
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

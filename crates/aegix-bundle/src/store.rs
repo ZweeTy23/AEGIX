@@ -210,9 +210,11 @@ impl BundleStore {
 
         match fs::symlink_metadata(&target_path) {
             Ok(meta) if meta.file_type().is_symlink() => {
-                fs::remove_file(&target_path).map_err(|source| BundleError::IoAt {
-                    path: target_path.clone(),
-                    source,
+                aegix_core::safe_fs::remove_symlink(&target_path).map_err(|source| {
+                    BundleError::IoAt {
+                        path: target_path.clone(),
+                        source,
+                    }
                 })?;
             }
             Ok(meta) if meta.file_type().is_dir() => {
@@ -233,7 +235,7 @@ impl BundleStore {
 
         let temp_bundle = unique_temp_path(&self.bundles_dir(), "bundle");
         write_new_file_synced(&temp_bundle, raw_envelope)?;
-        if let Err(source) = fs::rename(&temp_bundle, &target_path) {
+        if let Err(source) = aegix_core::safe_fs::replace_file(&temp_bundle, &target_path) {
             let _ = fs::remove_file(&temp_bundle);
             return Err(BundleError::IoAt {
                 path: target_path,
@@ -362,7 +364,7 @@ impl BundleStore {
         let temp = unique_temp_path(&self.root, "state");
         write_new_file_synced(&temp, &bytes)?;
         let target = self.state_path();
-        if let Err(source) = fs::rename(&temp, &target) {
+        if let Err(source) = aegix_core::safe_fs::replace_file(&temp, &target) {
             let _ = fs::remove_file(&temp);
             return Err(BundleError::IoAt {
                 path: target,
