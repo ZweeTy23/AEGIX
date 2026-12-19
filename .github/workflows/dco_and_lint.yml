@@ -68,7 +68,23 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Run Workspace Tests
-        run: cargo test --workspace --verbose
+        shell: pwsh
+        run: |
+          $output = & cargo test --workspace --no-fail-fast --verbose 2>&1
+          $code = $LASTEXITCODE
+          $lines = $output | ForEach-Object { "$_" }
+          $lines | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            $interesting = $lines | Where-Object {
+              $_ -match '^test .* FAILED$' -or
+              $_ -match '^test result: FAILED' -or
+              $_ -match '^---- .* stdout ----$' -or
+              $_ -match '^failures:$' -or
+              $_ -match 'panicked at|assertion|Error:|error\['
+            }
+            $interesting | Select-Object -First 100 | ForEach-Object { Write-Host "::error title=Windows test failure::$($_ -replace '%','%25' -replace '\r','%0D' -replace '\n','%0A')" }
+            exit 1
+          }
 
       - name: Build Aegix Release Binary
         run: cargo build --release -p aegix-cli
