@@ -75,13 +75,26 @@ impl SecretEngine {
     /// Read and scan one regular file through the bounded, no-follow reader.
     fn scan_file_on_disk(&self, path: &Path) -> Result<Vec<SecretFinding>, SecretError> {
         let bytes = read_bytes_bounded(path, MAX_FILE_SIZE_BYTES)?;
-        if Self::looks_binary(&bytes) {
-            return Ok(Vec::new());
+        Ok(self.scan_bytes(path, &bytes))
+    }
+
+    /// Scan raw bytes, skipping binary-looking content.
+    ///
+    /// Used for targets whose content comes from something other than the
+    /// working tree, such as blobs read from the git index in `--staged` mode.
+    pub fn scan_bytes(&self, path: &Path, bytes: &[u8]) -> Vec<SecretFinding> {
+        if Self::looks_binary(bytes) {
+            return Vec::new();
         }
         // Lossy decoding keeps secrets in non-UTF-8 text visible instead of
         // silently skipping the file.
-        let content = String::from_utf8_lossy(&bytes);
-        Ok(self.scan_file_content(path, &content))
+        let content = String::from_utf8_lossy(bytes);
+        self.scan_file_content(path, &content)
+    }
+
+    /// Scans a single text file's contents for secret patterns and high entropy tokens.
+    pub fn scan_content(&self, path: &Path, content: &str) -> Vec<SecretFinding> {
+        self.scan_file_content(path, content)
     }
 
     /// Scans a single text file's contents for secret patterns and high entropy tokens.

@@ -180,6 +180,22 @@ After reviewing existing findings, record them so CI only fails on new ones:
 aegix scan . --save-baseline .aegix-baseline.json
 ```
 
+### Pre-commit staged scan
+
+`aegix scan --staged` inspects only the blobs staged in the git index, reading
+their content from the git object database instead of the working tree. Use it
+as a pre-commit hook to check what is actually about to be committed without
+scanning the whole repository:
+
+```bash
+aegix scan . --staged --secrets-only
+```
+
+`--staged` works with the SAST and secret engines (the container engine is not
+run in this mode; combining it with `--container-only` is rejected). Deleted
+files are skipped, symlink and submodule entries are not scanned, and `--exclude`
+applies as in a normal scan. `git` must be available on `PATH`.
+
 ### Verify a release
 
 Every release ships `SHA256SUMS.txt`, a CycloneDX SBOM, and Cosign signatures.

@@ -6,6 +6,16 @@ All notable changes to Aegix are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `aegix scan --staged` scans only blobs staged in the git index for
+  pre-commit use. Staged content is read from the git object database by
+  object id, so unstaged working-tree edits cannot hide what is being
+  committed and working-tree symlinks are never followed. Deletions and
+  symlink/submodule entries are skipped; `--exclude` and `--min-severity`
+  behave as in a full scan. `--staged` covers the SAST and secret engines
+  and rejects `--container-only`.
+
 ## [1.1.1] - 2026-12-18
 
 ### Security
