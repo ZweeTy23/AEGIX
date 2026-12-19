@@ -103,6 +103,8 @@ Every new security rule or detection bug fix **must** ship with paired determini
 2. **Known-Good (True Negative):** Realistic safe snippet verifying the pattern does not fire on sanitized or secure code.
 3. **Rule Documentation & Coordinates:** Keep descriptions concise, actionable, and mapped cleanly to CWE / ATT&CK identifiers where applicable.
 
+For a step-by-step walkthrough, see [docs/RULES.md](docs/RULES.md).
+
 Never commit live credentials, active exploit payloads, or weaponized shellcode — use synthetic tokens (e.g., clearly marked test fixtures under `tests/fixtures/`).
 
 ---
