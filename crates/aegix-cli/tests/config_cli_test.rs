@@ -128,11 +128,12 @@ fn test_configured_output_file_receives_machine_report() {
     fs::create_dir_all(&dir).expect("create scan dir");
     let out = dir.join("report.sarif");
     let config = dir.join("aegix.yaml");
+    let out_yaml_path = out.display().to_string().replace('\\', "/");
     fs::write(
         &config,
         format!(
             "reporting:\n  sarif_enabled: true\n  output_file: \"{}\"\n",
-            out.display()
+            out_yaml_path
         ),
     )
     .expect("write config");
