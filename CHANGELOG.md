@@ -8,6 +8,24 @@ All notable changes to Aegix are documented here. The format follows
 
 ### Added
 
+- Native Windows x86_64 (`x86_64-pc-windows-msvc`) support:
+  - Subprocess supervision on Windows uses a Job Object with
+    `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` through `process-wrap`. Children are
+    spawned suspended, assigned to the job, then resumed, so a descendant
+    cannot escape before assignment; timeout, cancellation, or drop terminates
+    the whole process tree.
+  - Bounded file reads and remediation writes on Windows open with
+    `FILE_FLAG_OPEN_REPARSE_POINT` instead of following symlinks/reparse
+    points, keeping confinement atomic against link swaps.
+  - The self-updater copies the verified staged binary next to the active
+    executable before swapping, avoiding cross-volume renames, and handles
+    Windows rename replacement and rollback fallbacks. On Windows, replacing
+    the currently running `aegix.exe` is rejected with a clear error; use the
+    installer or replace it while Aegix is not running.
+  - Added `install.ps1`, a `windows-latest` quality-gate CI job, a
+    `x86_64-pc-windows-msvc` release archive (`aegix.exe`), and Windows-safe
+    archive validation tests that no longer shell out to `tar`. Windows
+    binaries are currently unsigned (no Authenticode certificate).
 - `aegix scan --staged` scans only blobs staged in the git index for
   pre-commit use. Staged content is read from the git object database by
   object id, so unstaged working-tree edits cannot hide what is being

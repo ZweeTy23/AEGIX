@@ -1,5 +1,5 @@
 //! Cross-platform atomic self-updater with pre-swap canary verification,
-//! Windows rename-away semantics, cross-device link (EXDEV) mitigation, and automatic rollback.
+//! same-directory staged candidate replacement, and automatic rollback.
 
 #![deny(unsafe_code)]
 
@@ -76,32 +76,84 @@ impl AtomicUpdateEngine {
         Ok(())
     }
 
+    /// Removes a file if it exists, treating "not found" as success.
+    fn remove_if_exists(path: &Path) -> Result<(), DistError> {
+        match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(DistError::Io(error)),
+        }
+    }
+
+    /// Replaces `to` with `from` using same-directory rename semantics.
+    ///
+    /// On Unix `rename` replaces the destination atomically. On Windows the
+    /// destination is renamed aside first, restored if the swap fails, and
+    /// removed only after the new file is in place. Callers keep both paths in
+    /// the same directory, never across devices.
+    fn replace_file(from: &Path, to: &Path) -> Result<(), DistError> {
+        aegix_core::safe_fs::replace_file(from, to).map_err(DistError::Io)
+    }
+
     /// Safely performs atomic replacement of active binary with cross-device link mitigation.
     fn execute_atomic_swap(plan: &UpdatePlan) -> Result<(), DistError> {
         Self::set_executable_permissions(&plan.staged_binary_path)?;
 
-        // Phase 1: Rename active executable away to backup location
-        if plan.active_binary_path.exists() {
-            if let Err(e) = fs::rename(&plan.active_binary_path, &plan.backup_binary_path) {
-                // If rename fails with EXDEV (cross-device link), fallback to copy + unlink
-                if e.raw_os_error() == Some(18) {
-                    fs::copy(&plan.active_binary_path, &plan.backup_binary_path)?;
-                    let _ = fs::remove_file(&plan.active_binary_path);
-                } else {
-                    return Err(DistError::Io(e));
-                }
+        let parent_dir = plan
+            .active_binary_path
+            .parent()
+            .ok_or_else(|| DistError::NotFound(plan.active_binary_path.clone()))?;
+
+        // Copy the verified staged binary next to the active binary first. The
+        // final renames then stay on one volume, so EXDEV cannot strike between
+        // the stages, and the copy can be flushed before anything is swapped.
+        // The extension is preserved because Windows executes by file type and
+        // tooling expects `aegix.exe` to keep its suffix.
+        let extension = plan
+            .active_binary_path
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or_default();
+        let candidate_name = if extension.is_empty() {
+            format!(".aegix.new.{}", std::process::id())
+        } else {
+            format!(".aegix.new.{}.{}", std::process::id(), extension)
+        };
+        let candidate = parent_dir.join(candidate_name);
+
+        Self::remove_if_exists(&candidate)?;
+        fs::copy(&plan.staged_binary_path, &candidate)?;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&candidate)?
+            .sync_all()?;
+        Self::set_executable_permissions(&candidate)?;
+
+        // Phase 1: Rename active executable away to backup location. The stale
+        // backup (for example from a crashed previous run) is discarded first
+        // because Windows will not rename over an existing file.
+        let had_active = plan.active_binary_path.exists();
+        if had_active {
+            Self::remove_if_exists(&plan.backup_binary_path)?;
+            if let Err(error) = fs::rename(&plan.active_binary_path, &plan.backup_binary_path) {
+                let _ = Self::remove_if_exists(&candidate);
+                return Err(DistError::Io(error));
             }
         }
 
-        // Phase 2: Move staged executable into active path
-        if let Err(e) = fs::rename(&plan.staged_binary_path, &plan.active_binary_path) {
+        // Phase 2: Move the staged candidate into the active path
+        if let Err(error) = fs::rename(&candidate, &plan.active_binary_path) {
+            let _ = Self::remove_if_exists(&candidate);
             // Rollback active from backup immediately on swap failure
-            if plan.backup_binary_path.exists() {
-                let _ = fs::rename(&plan.backup_binary_path, &plan.active_binary_path);
+            if had_active && plan.backup_binary_path.exists() {
+                let _ = Self::replace_file(&plan.backup_binary_path, &plan.active_binary_path);
             }
-            return Err(DistError::Io(e));
+            return Err(DistError::Io(error));
         }
 
+        // The staged source is consumed on success, matching the old rename
+        // behaviour. Failure to delete it must not undo a healthy update.
+        let _ = fs::remove_file(&plan.staged_binary_path);
         Ok(())
     }
 }
@@ -129,22 +181,37 @@ impl UpdateManager for AtomicUpdateEngine {
         let active_binary_path = std::env::current_exe()?;
         Self::check_managed_environment(&active_binary_path)?;
 
-        let parent_dir = active_binary_path
-            .parent()
-            .ok_or_else(|| DistError::NotFound(active_binary_path.clone()))?;
+        // Windows keeps a running executable image locked: it cannot be renamed
+        // or deleted by the process that is executing it. Fail clearly instead
+        // of letting the swap fail halfway with a sharing violation.
+        #[cfg(windows)]
+        {
+            let _ = active_binary_path;
+            return Err(DistError::Io(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "self-update cannot replace the running aegix.exe in place on Windows; close Aegix and run install.ps1 or replace the binary from outside the process",
+            )));
+        }
 
-        let pid = std::process::id();
-        let backup_binary_path = parent_dir.join(format!(".aegix.bak.{}", pid));
+        #[cfg(not(windows))]
+        {
+            let parent_dir = active_binary_path
+                .parent()
+                .ok_or_else(|| DistError::NotFound(active_binary_path.clone()))?;
 
-        Ok(UpdatePlan {
-            current_version: current_version.to_string(),
-            target_version: manifest.platform_version.clone(),
-            target_triple,
-            staged_binary_path: staged_binary.to_path_buf(),
-            active_binary_path,
-            backup_binary_path,
-            expected_sha256: asset.sha256.clone(),
-        })
+            let pid = std::process::id();
+            let backup_binary_path = parent_dir.join(format!(".aegix.bak.{}", pid));
+
+            Ok(UpdatePlan {
+                current_version: current_version.to_string(),
+                target_version: manifest.platform_version.clone(),
+                target_triple,
+                staged_binary_path: staged_binary.to_path_buf(),
+                active_binary_path,
+                backup_binary_path,
+                expected_sha256: asset.sha256.clone(),
+            })
+        }
     }
 
     fn apply_atomic_update(&self, plan: &UpdatePlan) -> Result<UpdateResult, DistError> {
@@ -195,7 +262,7 @@ impl UpdateManager for AtomicUpdateEngine {
 
     fn rollback_update(&self, plan: &UpdatePlan) -> Result<(), DistError> {
         if plan.backup_binary_path.exists() {
-            fs::rename(&plan.backup_binary_path, &plan.active_binary_path)?;
+            Self::replace_file(&plan.backup_binary_path, &plan.active_binary_path)?;
         }
         Ok(())
     }
@@ -257,6 +324,68 @@ mod tests {
         engine.rollback_update(&plan).expect("rollback");
 
         assert_eq!(std::fs::read(&active_path).unwrap(), b"active_v0.9.0");
+        assert!(!backup_path.exists());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_atomic_swap_replaces_stale_backup() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("aegix_test_stale_backup_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let active_path = temp_dir.join("aegix_active");
+        let staged_path = temp_dir.join("aegix_staged");
+        let backup_path = temp_dir.join("aegix_backup");
+        std::fs::write(&active_path, b"active").unwrap();
+        std::fs::write(&staged_path, b"staged").unwrap();
+        std::fs::write(&backup_path, b"stale-backup").unwrap();
+
+        let plan = UpdatePlan {
+            current_version: "0.9.0".to_string(),
+            target_version: "0.9.1".to_string(),
+            target_triple: TargetTriple::X86_64UnknownLinuxMusl,
+            staged_binary_path: staged_path,
+            active_binary_path: active_path.clone(),
+            backup_binary_path: backup_path.clone(),
+            expected_sha256: "dummy".to_string(),
+        };
+
+        AtomicUpdateEngine::execute_atomic_swap(&plan).expect("execute swap");
+
+        assert_eq!(std::fs::read(&active_path).unwrap(), b"staged");
+        assert_eq!(std::fs::read(&backup_path).unwrap(), b"active");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_atomic_swap_first_install_without_backup() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("aegix_test_first_install_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let active_path = temp_dir.join("aegix_active");
+        let staged_path = temp_dir.join("aegix_staged");
+        let backup_path = temp_dir.join("aegix_backup");
+        std::fs::write(&staged_path, b"staged").unwrap();
+
+        let plan = UpdatePlan {
+            current_version: "0.9.0".to_string(),
+            target_version: "0.9.1".to_string(),
+            target_triple: TargetTriple::X86_64UnknownLinuxMusl,
+            staged_binary_path: staged_path,
+            active_binary_path: active_path.clone(),
+            backup_binary_path: backup_path.clone(),
+            expected_sha256: "dummy".to_string(),
+        };
+
+        AtomicUpdateEngine::execute_atomic_swap(&plan).expect("execute swap");
+
+        assert_eq!(std::fs::read(&active_path).unwrap(), b"staged");
         assert!(!backup_path.exists());
 
         let _ = std::fs::remove_dir_all(&temp_dir);

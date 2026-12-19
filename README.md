@@ -128,6 +128,27 @@ SHA-256 checksum, and verifies the keyless Cosign signature when `cosign` is
 installed. Set `AEGIX_VERSION` to pin a release or `AEGIX_INSTALL_DIR` to change
 the destination.
 
+### PowerShell install (Windows x86_64)
+
+```powershell
+irm https://raw.githubusercontent.com/yusufjohn-shaik/AEGIX/main/install.ps1 | iex
+```
+
+The Windows installer downloads the `x86_64-pc-windows-msvc` release archive,
+verifies it against `SHA256SUMS.txt`, and verifies the keyless Cosign signature
+when `cosign` is on `PATH` (set `AEGIX_NO_VERIFY=1` to skip that optional
+signature check). It installs `aegix.exe` to
+`%LOCALAPPDATA%\Programs\aegix\bin` by default; set `AEGIX_VERSION` to pin a
+release or `AEGIX_INSTALL_DIR` to change the destination. Add that directory to
+`PATH` if it is not already there. Windows 10 1803+ or Windows Server 2019+ is
+required for the built-in `tar.exe` used to unpack the archive.
+
+Windows binaries are not Authenticode-signed. Checksums, Cosign signatures and
+GitHub build provenance attest the release artifact's origin, not a Windows
+publisher certificate. `aegix update` cannot replace the currently running
+`aegix.exe` on Windows; upgrade by re-running the installer or replacing the
+binary while Aegix is not running.
+
 ### Container image
 
 ```bash

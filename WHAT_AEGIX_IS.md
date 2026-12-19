@@ -48,8 +48,14 @@ does.
   professional assessment.
 - **Not an auto-fix button.** `aegix fix` is dry-run by default. `--auto` writes
   patches that still need review and tests. It refuses shapes it cannot prove.
-- **Not a Windows release yet.** v1.0.x targets Linux x86_64/aarch64 and macOS
-  x86_64/aarch64. Windows is not a tested release target.
+- **Windows support is x86_64 and covered by CI, with limits.** Aegix ships a
+  Windows x86_64 (`x86_64-pc-windows-msvc`) archive containing `aegix.exe`,
+  built and tested on GitHub-hosted `windows-latest` runners. Windows binaries
+  are not Authenticode-signed, and `aegix update` cannot replace the running
+  `aegix.exe` in place; use `install.ps1` or the release archive to upgrade.
+  Subprocess isolation uses Windows Job Objects (spawn suspended, assign, then
+  resume) and filesystem confinement refuses symlink/reparse-point traversal.
+  Static cross-compilation is not a substitute for the native Windows test run.
 - **Not a hosted service in v1.0.x.** There is no dashboard, SSO, RBAC, or team
   control plane in this release.
 

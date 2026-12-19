@@ -238,7 +238,7 @@ impl OsvCache {
             handle.write_all(&bytes)?;
             handle.sync_all()?;
         }
-        if let Err(error) = fs::rename(&temp, path) {
+        if let Err(error) = aegix_core::safe_fs::replace_file(&temp, path) {
             let _ = fs::remove_file(&temp);
             return Err(ScaError::Io(error));
         }

@@ -47,3 +47,4 @@ time = { workspace = true }
 [dev-dependencies]
 base64 = { workspace = true }
 ring = { workspace = true }
+flate2 = { workspace = true }

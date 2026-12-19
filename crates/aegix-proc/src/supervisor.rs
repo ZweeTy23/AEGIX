@@ -1,8 +1,12 @@
 use crate::options::ProcessOptions;
 use crate::output::ProcessOutput;
 use aegix_core::error::{AegixError, ProcessError};
+#[cfg(unix)]
 use nix::sys::signal::{killpg, Signal};
+#[cfg(unix)]
 use nix::unistd::Pid;
+#[cfg(windows)]
+use process_wrap::tokio::{CommandWrap, JobObject, KillOnDrop};
 use std::process::Stdio;
 use std::time::Instant;
 use tokio::io::AsyncReadExt;
@@ -13,7 +17,26 @@ use tokio::process::Command;
 /// Everything else is dropped so engagement keys (`AEGIX_SCOPE_KEY`), cloud
 /// credentials (`AWS_*`), and other ambient secrets cannot leak into
 /// third-party scanners such as nuclei or schemathesis.
+#[cfg(not(windows))]
 const SAFE_INHERITED_ENV: [&str; 3] = ["PATH", "HOME", "LANG"];
+
+/// Minimal Windows environment needed to resolve executables and temporary
+/// files. Credential-bearing locations such as `APPDATA` are not inherited.
+#[cfg(windows)]
+const SAFE_INHERITED_ENV: [&str; 12] = [
+    "PATH",
+    "HOME",
+    "LANG",
+    "USERPROFILE",
+    "SYSTEMROOT",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "PROGRAMFILES",
+    "PROGRAMDATA",
+];
 
 /// Execute a subprocess under strict sandboxing, timeout, and buffer boundaries.
 pub async fn execute_process(options: ProcessOptions) -> Result<ProcessOutput, AegixError> {
@@ -51,6 +74,24 @@ pub async fn execute_process(options: ProcessOptions) -> Result<ProcessOutput, A
     #[cfg(unix)]
     cmd.process_group(0);
 
+    // Windows process-tree isolation: `JobObject` spawns the child suspended,
+    // assigns it to a job object, then resumes it, so no descendant can be
+    // created outside the job. `KillOnDrop` turns on kill-on-job-close, so
+    // dropping the child (including on timeout/cancellation) terminates every
+    // process in the job.
+    #[cfg(windows)]
+    let mut child = {
+        let mut wrapped = CommandWrap::from(cmd);
+        wrapped.wrap(JobObject).wrap(KillOnDrop);
+        wrapped.spawn().map_err(|e| {
+            AegixError::Process(ProcessError::ExecutionFailed {
+                command: options.command.clone(),
+                source: e,
+            })
+        })?
+    };
+
+    #[cfg(not(windows))]
     let mut child = cmd.spawn().map_err(|e| {
         AegixError::Process(ProcessError::ExecutionFailed {
             command: options.command.clone(),
@@ -59,13 +100,20 @@ pub async fn execute_process(options: ProcessOptions) -> Result<ProcessOutput, A
     })?;
 
     // A pid must fit in a positive i32 before it can be used with killpg.
+    #[cfg(unix)]
     let child_pid = child
         .id()
         .and_then(|id| i32::try_from(id).ok())
         .filter(|id| *id > 0)
         .map(Pid::from_raw);
 
+    #[cfg(windows)]
+    let mut stdout_pipe = child.stdout().take();
+    #[cfg(windows)]
+    let mut stderr_pipe = child.stderr().take();
+    #[cfg(not(windows))]
     let mut stdout_pipe = child.stdout.take();
+    #[cfg(not(windows))]
     let mut stderr_pipe = child.stderr.take();
 
     let max_bytes = options.max_output_bytes;
@@ -170,8 +218,10 @@ pub async fn execute_process(options: ProcessOptions) -> Result<ProcessOutput, A
                 }
             }
 
-            // Kill and reap the direct child as a fallback (and on non-Unix).
-            let _ = child.kill().await;
+            // On Windows this terminates the job object, reaping descendants.
+            // Elsewhere it kills the direct child (process-group descendants
+            // were already signalled above).
+            let _ = child.start_kill();
             let _ = child.wait().await;
 
             Err(AegixError::Process(ProcessError::Timeout {

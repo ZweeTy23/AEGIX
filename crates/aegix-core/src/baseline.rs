@@ -206,7 +206,7 @@ impl AegixBaseline {
             file.write_all(json.as_bytes())?;
             file.sync_all()?;
             drop(file);
-            std::fs::rename(&tmp, path)?;
+            crate::safe_fs::replace_file(&tmp, path)?;
             Ok::<(), std::io::Error>(())
         })();
 
