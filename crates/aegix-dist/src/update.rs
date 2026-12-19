@@ -187,10 +187,10 @@ impl UpdateManager for AtomicUpdateEngine {
         #[cfg(windows)]
         {
             let _ = active_binary_path;
-            return Err(DistError::Io(std::io::Error::new(
+            Err(DistError::Io(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
                 "self-update cannot replace the running aegix.exe in place on Windows; close Aegix and run install.ps1 or replace the binary from outside the process",
-            )));
+            )))
         }
 
         #[cfg(not(windows))]
