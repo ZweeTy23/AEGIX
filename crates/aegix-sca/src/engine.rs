@@ -1,12 +1,16 @@
 use crate::db::VulnerabilityDatabase;
 use crate::error::ScaError;
 use crate::models::{ScaFinding, ScaReport};
-use crate::parsers::{CargoLockParser, NpmLockParser, RequirementsTxtParser};
+use crate::parsers::{
+    CargoLockParser, GoModParser, GoSumParser, NpmLockParser, PipfileLockParser, PoetryLockParser,
+    RequirementsTxtParser, UvLockParser,
+};
 use crate::traits::{LockfileParser, ScaAnalyzer};
 use aegix_core::read_to_string_bounded;
 use aegix_core::sarif::{Message, ReportingDescriptor, SarifLevel, SarifLog, SarifResult};
 use async_trait::async_trait;
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 /// Maximum size of a single lockfile (16 MiB). Real lockfiles are far smaller;
@@ -26,27 +30,31 @@ impl Default for ScaEngine {
 }
 
 impl ScaEngine {
-    pub fn new() -> Self {
-        let parsers: Vec<Box<dyn LockfileParser>> = vec![
+    fn default_parsers() -> Vec<Box<dyn LockfileParser>> {
+        vec![
             Box::new(CargoLockParser::new()),
             Box::new(NpmLockParser::new()),
             Box::new(RequirementsTxtParser::new()),
-        ];
+            Box::new(PoetryLockParser::new()),
+            Box::new(UvLockParser::new()),
+            Box::new(PipfileLockParser::new()),
+            Box::new(GoModParser::new()),
+            Box::new(GoSumParser::new()),
+        ]
+    }
 
+    pub fn new() -> Self {
         Self {
             db: VulnerabilityDatabase::embedded(),
-            parsers,
+            parsers: Self::default_parsers(),
         }
     }
 
     pub fn with_database(db: VulnerabilityDatabase) -> Self {
-        let parsers: Vec<Box<dyn LockfileParser>> = vec![
-            Box::new(CargoLockParser::new()),
-            Box::new(NpmLockParser::new()),
-            Box::new(RequirementsTxtParser::new()),
-        ];
-
-        Self { db, parsers }
+        Self {
+            db,
+            parsers: Self::default_parsers(),
+        }
     }
 
     /// Returns true when the given path is a lockfile this engine understands.
@@ -89,7 +97,8 @@ impl ScaEngine {
                 finding.lockfile.to_string_lossy().to_string()
             };
 
-            result.add_location(&file_str, 1, Some(1), Some(1), Some(1));
+            let line = finding.package.line.unwrap_or(1).max(1);
+            result.add_location(&file_str, line, Some(1), Some(line), Some(1));
 
             // Set Tri-Factor risk score properties
             result.with_tri_factor(
@@ -209,6 +218,28 @@ impl ScaAnalyzer for ScaEngine {
                     target.display()
                 ),
             )));
+        }
+
+        // `go.mod` already carries checksums from its sibling `go.sum`. When
+        // both are present in the same directory, scanning `go.sum` separately
+        // would double-count the module set, so skip it in favor of `go.mod`.
+        let go_mod_dirs: HashSet<PathBuf> = lockfiles
+            .iter()
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name == "go.mod")
+            })
+            .filter_map(|path| path.parent().map(Path::to_path_buf))
+            .collect();
+        if !go_mod_dirs.is_empty() {
+            lockfiles.retain(|path| {
+                let is_go_sum = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name == "go.sum");
+                !(is_go_sum && path.parent().is_some_and(|dir| go_mod_dirs.contains(dir)))
+            });
         }
 
         report.lockfiles_scanned = lockfiles.clone();

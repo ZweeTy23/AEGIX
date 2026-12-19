@@ -106,11 +106,16 @@ impl RiskPrioritizer for RiskEngine {
         // 1. Run SCA dependency audit cleanly
         let sca_engine = ScaEngine::new();
         if let Ok(sca_report) = sca_engine.scan(target).await {
-            let lock_hint = sca_report
+            let fallback_lock_hint = sca_report
                 .lockfiles_scanned
                 .first()
                 .map(|p| p.to_string_lossy().to_string());
             for sca_finding in &sca_report.findings {
+                let lock_hint = if sca_finding.lockfile.as_os_str().is_empty() {
+                    fallback_lock_hint.clone()
+                } else {
+                    Some(sca_finding.lockfile.to_string_lossy().into_owned())
+                };
                 let prioritized =
                     self.scorer
                         .score_sca_finding(sca_finding, &reach_index, lock_hint.as_deref());

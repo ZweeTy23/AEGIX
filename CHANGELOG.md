@@ -22,6 +22,71 @@ All notable changes to Aegix are documented here. The format follows
   bounded, symlink-refusing reader with a 1 MiB ceiling.
 - Mobile secret masking slices on character boundaries, removing a latent
   panic on non-ASCII matches.
+- Content bundle verification authenticates the DSSE/Ed25519 envelope before
+  parsing the signed document, verifies the content SHA-256 hash, rejects
+  expired or future-dated bundles, enforces the minimum Aegix version, and
+  caps envelope, payload, content, signature, and JSON schema sizes.
+- `aegix db update` rejects tampered, untrusted, expired, rollback/replay, and
+  correctly signed but schema-invalid bundles before changing the store. The
+  store refuses symlinked inputs/store paths, writes atomically, and retains
+  the previous bundle as a last-known-good copy.
+
+### Added
+
+- Signed, versioned content bundle foundation (`aegix-bundle`) for shipping
+  advisory and rule data without a binary release. Bundles use a DSSE v1
+  Ed25519 envelope with `application/vnd.aegix.content-bundle+json`, a pinned
+  compiled root key (`aegix-bundle-root-2026a`), strict schema/versioning,
+  creation and expiry timestamps, a minimum Aegix SemVer requirement, content
+  SHA-256 verification, and per-kind monotonic versions with anti-rollback
+  enforcement. Key rotation, validity windows, and explicit revocation are
+  supported through the trust store; it is independent of the pipeline/SLSA
+  `--trusted-keyring` trust root. An explicit `--keyring FILE` or
+  `AEGIX_BUNDLE_KEYRING` replaces the compiled roots for private mirrors and
+  tests.
+- CLI commands `aegix db update [--bundle FILE] [--url HTTPS_URL]`,
+  `aegix db status`, and `aegix db verify --bundle FILE`. Local `--bundle`
+  import supports offline/air-gapped workflows; `--url` requires HTTPS,
+  rejects embedded credentials and redirects, and enforces the same byte
+  limit. `AEGIX_DB_DIR`, `AEGIX_BUNDLE_KEYRING`, and `AEGIX_BUNDLE_URL` provide
+  non-flag overrides.
+- Strict `aegix-sca` advisory bundle schema validation (`schema_version: 1`,
+  deny unknown fields, bounded advisory/string counts, SemVer range and fixed
+  version parsing, CVE/package/severity validation, CVSS and EPSS bounds) with
+  validated records converted into the SCA `VulnerabilityDatabase`. Only the
+  `advisories` kind has a content validator in this build; other kinds fail
+  closed.
+- `aegix audit` now consumes the verified installed advisory bundle when one
+  is present, and falls back to the embedded 9-advisory catalog when none is
+  installed. An expired signed bundle is still usable as last-known-good data
+  during scans with a warning to run `aegix db update`; expired bundles are
+  rejected by `db update` and `db verify`.
+
+- Added opt-in live OSV.dev synchronization to `aegix audit`:
+  `--osv` queries `https://api.osv.dev/v1/query` per scanned package
+  coordinate and merges findings with the local catalog; `--osv-offline` uses
+  cached data only; `--osv-cache`, `--osv-url`, `AEGIX_OSV_CACHE`, and
+  `AEGIX_OSV_URL` override paths and endpoints. Cache entries are keyed by exact
+  coordinate with RFC 3339 timestamps, a 24-hour freshness window, bounded
+  size/entries, strict validation, atomic `0600` writes, and stale
+  last-known-good fallback with explicit warnings. The client requires HTTPS
+  outside loopback hosts, rejects credentials/redirects/query strings, and caps
+  responses and advisory text. Live findings retain a neutral `MEDIUM` / 5.5
+  assessment when OSV provides no recognized severity, and keep EPSS at `0.0`
+  because the OSV API does not supply it.
+- Added SCA lockfile parsers for Poetry `poetry.lock` (with sibling
+  `pyproject.toml` direct-dependency resolution), `uv.lock` (workspace-aware
+  direct dependencies and checksums), Pipenv `Pipfile.lock` (sibling `Pipfile`
+  direct classification), and Go `go.mod`/`go.sum` (direct vs `// indirect`,
+  sibling checksum attachment, `go.sum` standalone fallback, and same-directory
+  `go.sum` deduplication). Added a `Go` ecosystem (PURL type `golang`, OSV
+  ecosystem `Go`), PEP 503 PyPI name normalization, exact-coordinate matching
+  for non-SemVer versions such as Go pseudo-versions, and one-based lockfile
+  line hints propagated through findings, SARIF, terminal output, and
+  `aegix risk` (including per-finding lockfile attribution).
+- Cargo and npm parsers now derive direct dependencies from workspace/root
+  dependency edges instead of approximating them from top-level layout, and all
+  parsers attach package line hints where the lockfile format allows.
 
 ## [1.1.0] - 2026-12-10
 

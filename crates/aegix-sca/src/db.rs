@@ -1,4 +1,4 @@
-use crate::models::{Ecosystem, Package, Vulnerability};
+use crate::models::{normalize_package_name, Ecosystem, Package, Vulnerability};
 use semver::{Version, VersionReq};
 
 #[derive(Debug, Clone)]
@@ -14,6 +14,12 @@ impl VulnerabilityDatabase {
     /// Returns a slice of all advisories loaded in this database.
     pub fn advisories(&self) -> &[Vulnerability] {
         &self.advisories
+    }
+
+    /// Build a database from already-validated advisories (for example a
+    /// signed content bundle decoded by [`crate::bundle::parse_advisory_bundle`]).
+    pub fn from_advisories(advisories: Vec<Vulnerability>) -> Self {
+        Self { advisories }
     }
 
     /// Initializes the embedded catalog of known high-severity open-source vulnerabilities.
@@ -153,23 +159,42 @@ impl VulnerabilityDatabase {
     /// Evaluates if a given package version matches known security advisories.
     pub fn find_vulnerabilities(&self, package: &Package) -> Vec<Vulnerability> {
         let clean_version = package.version.trim_start_matches('v');
-        let pkg_semver = match Version::parse(clean_version) {
-            Ok(v) => v,
-            Err(_) => return Vec::new(),
-        };
+        let pkg_semver = Version::parse(clean_version).ok();
 
         let mut matches = Vec::new();
 
         for advisory in &self.advisories {
-            if advisory.ecosystem == package.ecosystem && advisory.package_name == package.name {
-                if let Ok(req) = VersionReq::parse(&advisory.affected_range) {
-                    if req.matches(&pkg_semver) {
-                        matches.push(advisory.clone());
-                    }
-                }
+            let package_name = normalize_package_name(advisory.ecosystem, &advisory.package_name);
+            let target_name = normalize_package_name(package.ecosystem, &package.name);
+            if advisory.ecosystem == package.ecosystem
+                && package_name == target_name
+                && advisory_matches(
+                    &advisory.affected_range,
+                    &package.version,
+                    pkg_semver.as_ref(),
+                )
+            {
+                matches.push(advisory.clone());
             }
         }
 
         matches
     }
+}
+
+fn advisory_matches(range: &str, package_version: &str, pkg_semver: Option<&Version>) -> bool {
+    if let (Some(req), Some(version)) = (VersionReq::parse(range).ok(), pkg_semver) {
+        if req.matches(version) {
+            return true;
+        }
+    }
+    // Live OSV entries are cached per exact coordinate and carry an `=version`
+    // range. Allow exact string matching too so non-semver versions (for
+    // example Go pseudo-versions) still match their own live advisories.
+    let Some(exact) = range.strip_prefix('=') else {
+        return false;
+    };
+    let exact = exact.trim();
+    let candidate = package_version.trim();
+    exact == candidate || exact.trim_start_matches('v') == candidate.trim_start_matches('v')
 }

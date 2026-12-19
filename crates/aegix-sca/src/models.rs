@@ -7,16 +7,65 @@ pub enum Ecosystem {
     Cargo,
     Npm,
     PyPi,
+    Go,
 }
 
 impl Ecosystem {
-    pub fn as_purl_type(&self) -> &'static str {
+    pub fn as_purl_type(self) -> &'static str {
         match self {
             Ecosystem::Cargo => "cargo",
             Ecosystem::Npm => "npm",
             Ecosystem::PyPi => "pypi",
+            Ecosystem::Go => "golang",
         }
     }
+
+    /// Ecosystem identifier used by the OSV.dev API.
+    pub fn osv_ecosystem(self) -> &'static str {
+        match self {
+            Ecosystem::Cargo => "crates.io",
+            Ecosystem::Npm => "npm",
+            Ecosystem::PyPi => "PyPI",
+            Ecosystem::Go => "Go",
+        }
+    }
+
+    /// Stable short tag used in cache keys and CLI output.
+    pub fn tag(self) -> &'static str {
+        self.as_purl_type()
+    }
+}
+
+/// Normalize a package name for matching within its ecosystem.
+///
+/// PyPI names use PEP 503 normalization (lowercase, runs of `-`, `_`, and `.`
+/// collapsed to a single `-`). Other ecosystems are case-sensitive and are
+/// preserved as written.
+pub fn normalize_package_name(ecosystem: Ecosystem, name: &str) -> String {
+    match ecosystem {
+        Ecosystem::PyPi => normalize_pypi_name(name),
+        Ecosystem::Cargo | Ecosystem::Npm | Ecosystem::Go => name.to_string(),
+    }
+}
+
+/// PEP 503 normalization for Python distribution names.
+pub fn normalize_pypi_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut last_was_separator = false;
+
+    for ch in name.chars() {
+        if matches!(ch, '-' | '_' | '.') {
+            if !last_was_separator {
+                out.push('-');
+                last_was_separator = true;
+            }
+        } else {
+            out.push(ch.to_ascii_lowercase());
+            last_was_separator = false;
+        }
+    }
+
+    out
 }
 
 /// Represents an identified third-party dependency package.
@@ -29,6 +78,9 @@ pub struct Package {
     pub checksum: Option<String>,
     pub is_direct: bool,
     pub dependencies: Vec<String>,
+    /// One-based line of the package entry in its lockfile, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
 }
 
 impl Package {
@@ -39,7 +91,7 @@ impl Package {
         checksum: Option<String>,
         is_direct: bool,
     ) -> Self {
-        let name_str = name.into();
+        let name_str = normalize_package_name(ecosystem, &name.into());
         let version_str = version.into();
 
         // Standard Package URL (PURL) encoding
@@ -65,7 +117,16 @@ impl Package {
             checksum,
             is_direct,
             dependencies: Vec::new(),
+            line: None,
         }
+    }
+
+    /// Attach a one-based source line hint from the lockfile.
+    pub fn with_line(mut self, line: usize) -> Self {
+        if line > 0 {
+            self.line = Some(line);
+        }
+        self
     }
 }
 

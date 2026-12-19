@@ -57,7 +57,7 @@ impl LockfileParser for RequirementsTxtParser {
     fn parse(&self, _path: &Path, content: &str) -> Result<Vec<Package>, ScaError> {
         let mut packages = Vec::new();
 
-        for line in logical_lines(content) {
+        for (line_no, line) in logical_lines(content) {
             let line = strip_comment(&line);
             let line = line.trim();
             if line.is_empty() || line.starts_with('-') {
@@ -82,13 +82,9 @@ impl LockfileParser for RequirementsTxtParser {
                 continue;
             };
 
-            packages.push(Package::new(
-                normalize_name(&name),
-                version,
-                Ecosystem::PyPi,
-                checksum,
-                true,
-            ));
+            packages.push(
+                Package::new(name, version, Ecosystem::PyPi, checksum, true).with_line(line_no),
+            );
         }
 
         // A requirements file with no usable pins is still a valid file; it
@@ -97,13 +93,19 @@ impl LockfileParser for RequirementsTxtParser {
     }
 }
 
-/// Joins pip line continuations (a trailing backslash) into logical lines.
-fn logical_lines(content: &str) -> Vec<String> {
+/// Joins pip line continuations (a trailing backslash) into logical lines,
+/// preserving the one-based physical line where each logical line starts.
+fn logical_lines(content: &str) -> Vec<(usize, String)> {
     let mut lines = Vec::new();
     let mut current = String::new();
+    let mut start_line = 0usize;
 
-    for physical in content.lines() {
+    for (idx, physical) in content.lines().enumerate() {
+        let line_no = idx + 1;
         let trimmed = physical.trim_end();
+        if current.is_empty() {
+            start_line = line_no;
+        }
         if let Some(stripped) = trimmed.strip_suffix('\\') {
             current.push_str(stripped);
             current.push(' ');
@@ -111,15 +113,15 @@ fn logical_lines(content: &str) -> Vec<String> {
         }
 
         if current.is_empty() {
-            lines.push(trimmed.to_string());
+            lines.push((start_line, trimmed.to_string()));
         } else {
             current.push_str(trimmed);
-            lines.push(std::mem::take(&mut current));
+            lines.push((start_line, std::mem::take(&mut current)));
         }
     }
 
     if !current.is_empty() {
-        lines.push(current);
+        lines.push((start_line, current));
     }
 
     lines
@@ -190,27 +192,6 @@ fn parse_pinned_requirement(requirement: &str) -> Option<(String, String)> {
     }
 
     Some((name.to_string(), version.to_string()))
-}
-
-/// PEP 503 normalization: lowercase, and collapse runs of `-`, `_`, `.`
-/// into a single hyphen.
-fn normalize_name(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    let mut last_was_separator = false;
-
-    for ch in name.chars() {
-        if matches!(ch, '-' | '_' | '.') {
-            if !last_was_separator {
-                out.push('-');
-                last_was_separator = true;
-            }
-        } else {
-            out.push(ch.to_ascii_lowercase());
-            last_was_separator = false;
-        }
-    }
-
-    out
 }
 
 #[cfg(test)]

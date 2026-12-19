@@ -66,3 +66,48 @@ name = incomplete
     let result = parser.parse(Path::new("Cargo.lock"), invalid_content);
     assert!(result.is_err());
 }
+
+#[test]
+fn test_cargo_lock_direct_transitive_from_workspace_edges_and_line_hints() {
+    let toml_content = r#"version = 3
+
+[[package]]
+name = "root-app"
+version = "0.1.0"
+dependencies = [
+ "direct-dep",
+]
+
+[[package]]
+name = "direct-dep"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aaaa"
+dependencies = [
+ "transitive-dep",
+]
+
+[[package]]
+name = "transitive-dep"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbbb"
+"#;
+    let parser = CargoLockParser::new();
+    let packages = parser.parse(Path::new("Cargo.lock"), toml_content).unwrap();
+
+    let root = packages.iter().find(|p| p.name == "root-app").unwrap();
+    assert!(root.is_direct);
+    assert_eq!(root.line, Some(4));
+
+    let direct = packages.iter().find(|p| p.name == "direct-dep").unwrap();
+    assert!(direct.is_direct);
+    assert_eq!(direct.line, Some(11));
+
+    let transitive = packages
+        .iter()
+        .find(|p| p.name == "transitive-dep")
+        .unwrap();
+    assert!(!transitive.is_direct);
+    assert_eq!(transitive.line, Some(20));
+}

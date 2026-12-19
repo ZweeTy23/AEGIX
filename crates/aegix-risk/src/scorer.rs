@@ -96,7 +96,7 @@ impl TriFactorScorer {
             package_or_target: pkg.name.clone(),
             version: Some(pkg.version.clone()),
             file_path: lockfile_hint.map(str::to_string),
-            line: Some(1),
+            line: pkg.line,
             summary: vuln.summary.clone(),
             breakdown: TriFactorBreakdown {
                 cvss,
