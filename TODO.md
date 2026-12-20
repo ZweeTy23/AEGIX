@@ -83,7 +83,7 @@ These items address core credibility, developer adoption primitives, parser robu
   - Constant-time byte array equality verification eliminating timing side-channels and monotonic SemVer progression enforcement rejecting downgrades.
   - Pure-Rust deterministic POSIX 1003.1 ustar archive packager (`.tar.gz`) on top of `flate2` with normalized UID/GID (0:0), fixed mtimes (`1700000000`), and standardized permissions (`0o755`/`0o644`).
   - Packaging metadata generators for Homebrew formula (`aegix.rb`), Debian control (`DEBIAN/control`), RPM spec (`aegix.spec`), and minimal distroless unprivileged OCI Dockerfile (`FROM scratch`, UID 10001:10001).
-  - Cross-platform atomic self-updater with pre-swap canary smoke verification, same-directory staged candidate copy (avoiding cross-volume rename), Windows rename/rollback handling, and automatic rollback on health-check failure. Windows cannot replace the running `aegix.exe` in place, so `aegix update` fails clearly there and upgrades use `install.ps1`/the archive.
+  - Cross-platform atomic self-updater with pre-swap canary smoke verification, same-directory staged candidate copy (avoiding cross-volume rename), Windows rename/rollback handling, and automatic rollback on health-check failure. On Windows, a staged candidate is applied after the running process exits by a detached helper that smoke-tests the new `aegix.exe`, rolls back on failure, and logs the outcome beside the executable.
   - Full CLI integration (`aegix dist build|manifest|verify|package`, `aegix update`) and MCP tool (`aegix_dist`).
 
 ---
@@ -420,11 +420,11 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 ### 3.2 December Release Gate — Packaging & Adoption
 
 - [x] `aegix init` generates config, CI workflow, `.gitignore` entry, and baseline; refuses overwrites without `--force` and refuses symlink writes.
-- [x] One-line install for Linux, macOS, and Windows x86_64 (`install.sh` and `install.ps1`) with checksum verification and optional Cosign verification. *Scripts implemented; release publish pending.*
+- [x] One-line install for Linux, macOS, and Windows x86_64 (`install.sh` and `install.ps1`) with checksum verification and optional Cosign verification. *Implemented; Windows installer smoke-tested in CI.*
 - [ ] GitHub Releases with signed binaries, `SHA256SUMS.txt`, and an SBOM for Aegix itself. *Workflow implemented; publish pending.*
 - [ ] Distroless, non-root Docker image published to GHCR.
 - [x] `cargo install` path verified with `cargo install --path crates/aegix-cli --locked`.
-- [x] Cross-platform CI builds: Linux x86_64/aarch64, macOS x86_64/aarch64, and Windows x86_64 (`x86_64-pc-windows-msvc`) on `windows-latest`, including Windows unit/integration tests and archive packaging. *Workflow and port implemented; next tag publishes.*
+- [x] Cross-platform CI builds: Linux x86_64/aarch64, macOS x86_64/aarch64, and Windows x86_64 (`x86_64-pc-windows-msvc`) on `windows-latest`, including Windows unit/integration tests and archive packaging. *Windows quality gate and release matrix entry implemented.*
 - [ ] Shell completions and man page. *Deferred to v1.1; not required for the security gate.*
 - [x] `aegix --version`, `--help`, and every subcommand help text reviewed for accuracy. *Top-level help and the primary workflows were corrected to match behavior.*
 - [x] A clean, 5-minute quickstart that works from a fresh repository. *`aegix init` plus `aegix scan .` verified in an empty git repository; published install path pending.*

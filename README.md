@@ -39,7 +39,7 @@
 All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in the Rust workspace and wired into the `aegix` CLI and MCP server. “Implemented” means the module is wired and tested; the supported scope and the coverage gaps are listed in [What Aegix Is and Is Not](WHAT_AEGIX_IS.md).
 
 > [!IMPORTANT]
-> **Security Hardening Status:** The Critical self-audit findings (`C1–C4`), High-severity findings (`H5`–`H11`), and the systemic P1 trust-hardening pass are closed. The proof gate is complete: paired rule fixtures, parser fuzz smoke targets, `cargo-audit` / `cargo-deny` CI, a dogfood scan, and a December 2026 self-audit. Signed release artifacts are published. `v1.1.1` is the published patch release and closes the post-release hardening findings (AEGIX-20 through AEGIX-22): bounded Cargo graph reads, symlink-safe `aegix fix` writes, bounded trusted-keyring reads, and UTF-8-safe secret masking. Progress is tracked in [TODO.md](TODO.md); open risks are listed in the [self-audit](SECURITY_AUDIT.md).
+> **Security Hardening Status:** The Critical self-audit findings (`C1–C4`), High-severity findings (`H5–H11`), and the systemic P1 trust-hardening pass are closed. The proof gate is complete: paired rule fixtures, parser fuzz smoke targets, `cargo-audit` / `cargo-deny` CI, a dogfood scan, and a December 2026 self-audit. Signed release artifacts are published for Linux and macOS. `v1.2.0` is the current release and adds native Windows x86_64 support (Job Object process isolation, reparse-point-safe filesystem checks, deferred self-update, and `install.ps1`), while retaining the `v1.1.1` post-release hardening. Windows binaries are unsigned unless Authenticode signing secrets are configured. Progress is tracked in [TODO.md](TODO.md); open risks are listed in the [self-audit](SECURITY_AUDIT.md).
 
 | Capability | Module | Status | Deliverables & Interfaces |
 | :--- | :--- | :---: | :--- |
@@ -141,13 +141,22 @@ signature check). It installs `aegix.exe` to
 `%LOCALAPPDATA%\Programs\aegix\bin` by default; set `AEGIX_VERSION` to pin a
 release or `AEGIX_INSTALL_DIR` to change the destination. Add that directory to
 `PATH` if it is not already there. Windows 10 1803+ or Windows Server 2019+ is
-required for the built-in `tar.exe` used to unpack the archive.
+required for the built-in `tar.exe` used to unpack the archive. For offline or
+air-gapped installs, set `AEGIX_LOCAL_ARCHIVE` and `AEGIX_LOCAL_SUMS` to a
+local archive and its checksum file.
 
-Windows binaries are not Authenticode-signed. Checksums, Cosign signatures and
-GitHub build provenance attest the release artifact's origin, not a Windows
-publisher certificate. `aegix update` cannot replace the currently running
-`aegix.exe` on Windows; upgrade by re-running the installer or replacing the
-binary while Aegix is not running.
+Windows binaries are unsigned by default because no Authenticode certificate
+is provisioned. Checksums, Cosign signatures and GitHub build provenance attest
+the release artifact's origin, not a Windows publisher certificate. To enable
+optional Authenticode signing, configure repository secrets
+`WINDOWS_PFX_BASE64` (base64-encoded PFX) and `WINDOWS_PFX_PASSWORD`; the
+release workflow then signs `aegix.exe` with the Windows SDK `signtool.exe`
+and a DigiCert timestamp before packaging. On Windows,
+`aegix update` stages the verified replacement and schedules a hidden helper
+that swaps it in after the running process exits, smoke-tests the new binary,
+and rolls back on failure; the result is logged beside the executable. You can
+also upgrade by re-running the installer or replacing the binary while Aegix is
+not running.
 
 ### Container image
 
@@ -263,7 +272,7 @@ Aegix includes a test fixture application so you can test vulnerability discover
 
 **Terminal Output:**
 ```text
-🛡️  Aegix Scanner v1.1.1
+🛡️  Aegix Scanner v1.2.0
 Target: tests/fixtures/vulnerable-app
 --------------------------------------------------------------------------------
 Found 6 security alert(s):

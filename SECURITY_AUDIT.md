@@ -302,7 +302,12 @@ These are known. They are not hidden behind a badge or a marketing claim.
 - Aegix is maintained by one person. Security response targets in `SECURITY.md`
   are best-effort goals, not contractual SLAs.
 - The MCP server is stdio-only. A TCP transport is not implemented.
-- Windows is not a tested release target yet.
+- Windows x86_64 (`x86_64-pc-windows-msvc`) is built, tested, and packaged on
+  GitHub-hosted `windows-latest` runners; no other Windows architectures are
+  published. Windows binaries are unsigned unless the optional Authenticode
+  signing secrets are provisioned. Native Windows subprocess isolation,
+  filesystem confinement, self-update, and installer behavior are validated by
+  CI tests, not by an independent security audit.
 
 ---
 
