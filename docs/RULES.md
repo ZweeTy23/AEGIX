@@ -61,7 +61,7 @@ Things to know about how the engine applies the pattern (`NativeRuleEngine::scan
 - Every match on a line is reported, with 1-based start and end columns.
 - Only files with a supported extension are scanned. The defaults are `rs`, `py`, `js`, `ts`, `jsx`, `tsx`, `go`, `java`, `c`, `cpp`, `h`, `hpp`, `php`, `rb`, `sh` and `bash` (`crates/aegix-sast/src/context.rs`). A fixture with another extension is silently skipped.
 - Each finding gets a deterministic fingerprint computed from the rule ID and the file location, so the same finding at the same place keeps the same fingerprint between runs. You do not set it yourself.
-- Users can suppress a finding on a line with `// aegix:ignore <RULE_ID> [reason]` (or `#` for Python, Bash and YAML). Your rule needs no extra code for this.
+- Users can suppress a finding on a line with `// aegix:ignore <RULE_ID> [reason]` (or `#` for Python, Bash, Ruby (`.rb`), shell (`.sh`) and YAML). Your rule needs no extra code for this.
 
 ### 3. Add the paired fixtures
 
