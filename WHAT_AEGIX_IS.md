@@ -50,12 +50,15 @@ does.
   patches that still need review and tests. It refuses shapes it cannot prove.
 - **Windows support is x86_64 and covered by CI, with limits.** Aegix ships a
   Windows x86_64 (`x86_64-pc-windows-msvc`) archive containing `aegix.exe`,
-  built and tested on GitHub-hosted `windows-latest` runners. Windows binaries
-  are not Authenticode-signed, and `aegix update` cannot replace the running
-  `aegix.exe` in place; use `install.ps1` or the release archive to upgrade.
-  Subprocess isolation uses Windows Job Objects (spawn suspended, assign, then
-  resume) and filesystem confinement refuses symlink/reparse-point traversal.
-  Static cross-compilation is not a substitute for the native Windows test run.
+  built and tested on GitHub-hosted `windows-latest` runners, with the installer
+  smoke-tested in CI. Windows binaries are unsigned unless Authenticode signing
+  secrets are configured. On Windows, `aegix update` stages the verified
+  replacement and schedules a detached helper to swap it in after the running
+  process exits, verify the new binary, and roll back on failure; the result is
+  logged beside the executable. Subprocess isolation uses Windows Job Objects
+  (spawn suspended, assign, then resume) and filesystem confinement refuses
+  symlink/reparse-point traversal. Static cross-compilation is not a substitute
+  for the native Windows test run.
 - **Not a hosted service in v1.0.x.** There is no dashboard, SSO, RBAC, or team
   control plane in this release.
 

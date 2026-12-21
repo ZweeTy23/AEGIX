@@ -89,6 +89,38 @@ jobs:
       - name: Build Aegix Release Binary
         run: cargo build --release -p aegix-cli
 
+      - name: Test Windows Installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          & .\target\release\aegix.exe dist build `
+            --binary .\target\release\aegix.exe `
+            --triple x86_64-pc-windows-msvc `
+            --output .\dist\aegix-x86_64-pc-windows-msvc.tar.gz `
+            --include LICENSE `
+            --include README.md `
+            --include CHANGELOG.md
+          if ($LASTEXITCODE -ne 0) { throw 'dist build failed' }
+
+          $Archive = (Resolve-Path .\dist\aegix-x86_64-pc-windows-msvc.tar.gz).Path
+          $Hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $Archive).Hash.ToLowerInvariant()
+          "$Hash  aegix-x86_64-pc-windows-msvc.tar.gz" |
+            Set-Content -Encoding ascii .\dist\SHA256SUMS.txt
+
+          $env:AEGIX_LOCAL_ARCHIVE = $Archive
+          $env:AEGIX_LOCAL_SUMS = (Resolve-Path .\dist\SHA256SUMS.txt).Path
+          $env:AEGIX_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'aegix-installer-smoke'
+          $env:AEGIX_NO_VERIFY = '1'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'install.ps1 failed' }
+
+          $Installed = Join-Path $env:AEGIX_INSTALL_DIR 'aegix.exe'
+          if (-not (Test-Path -LiteralPath $Installed -PathType Leaf)) {
+            throw 'install.ps1 did not install aegix.exe'
+          }
+          & $Installed --version
+          if ($LASTEXITCODE -ne 0) { throw 'installed aegix.exe did not run' }
+
   rust-quality-gate:
     name: Rust Workspace Test, Clippy & Format
     runs-on: ubuntu-latest

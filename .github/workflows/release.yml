@@ -63,6 +63,30 @@ jobs:
             cargo build --release --locked -p aegix-cli --target "${{ matrix.target }}"
           fi
 
+      - name: Sign Windows Binary (optional)
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        shell: pwsh
+        env:
+          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        run: |
+          if (-not $env:WINDOWS_PFX_BASE64) {
+            Write-Host 'WINDOWS_PFX_BASE64 secret is not configured; skipping Authenticode signing.'
+            exit 0
+          }
+          $PfxPath = Join-Path $env:RUNNER_TEMP 'aegix-signing.pfx'
+          [IO.File]::WriteAllBytes($PfxPath, [Convert]::FromBase64String($env:WINDOWS_PFX_BASE64))
+          $SignTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $SignTool) { throw 'signtool.exe not found in the Windows SDK' }
+          & $SignTool.FullName sign /fd SHA256 /f $PfxPath /p $env:WINDOWS_PFX_PASSWORD `
+            /tr http://timestamp.digicert.com /td SHA256 `
+            "target/${{ matrix.target }}/release/aegix.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Authenticode signing failed' }
+          Remove-Item -LiteralPath $PfxPath -Force
+
       - name: Package Release Archive
         shell: bash
         run: |
@@ -85,6 +109,29 @@ jobs:
           name: aegix-${{ matrix.target }}
           path: dist/*.tar.gz
           if-no-files-found: error
+
+      - name: Test Windows Installer
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          $Archive = (Resolve-Path .\dist\aegix-x86_64-pc-windows-msvc.tar.gz).Path
+          $Hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $Archive).Hash.ToLowerInvariant()
+          "$Hash  aegix-x86_64-pc-windows-msvc.tar.gz" |
+            Set-Content -Encoding ascii .\dist\SHA256SUMS.txt
+
+          $env:AEGIX_LOCAL_ARCHIVE = $Archive
+          $env:AEGIX_LOCAL_SUMS = (Resolve-Path .\dist\SHA256SUMS.txt).Path
+          $env:AEGIX_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'aegix-installer-smoke'
+          $env:AEGIX_NO_VERIFY = '1'
+          & .\install.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'install.ps1 failed' }
+
+          $Installed = Join-Path $env:AEGIX_INSTALL_DIR 'aegix.exe'
+          if (-not (Test-Path -LiteralPath $Installed -PathType Leaf)) {
+            throw 'install.ps1 did not install aegix.exe'
+          }
+          & $Installed --version
+          if ($LASTEXITCODE -ne 0) { throw 'installed aegix.exe did not run' }
 
   release:
     name: Publish Release

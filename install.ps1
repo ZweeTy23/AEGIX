@@ -1,4 +1,4 @@
-# Install a signed Aegix release on Windows (x86_64).
+# Install an Aegix release on Windows (x86_64).
 #
 # Usage (PowerShell):
 #   irm https://raw.githubusercontent.com/yusufjohn-shaik/AEGIX/main/install.ps1 | iex
@@ -7,6 +7,8 @@
 #   AEGIX_VERSION       Release version without the leading "v" (default: latest)
 #   AEGIX_INSTALL_DIR   Installation directory (default: %LOCALAPPDATA%\Programs\aegix\bin)
 #   AEGIX_NO_VERIFY     Set to 1 to skip Cosign verification when Cosign is present
+#   AEGIX_LOCAL_ARCHIVE Install from a local archive instead of downloading
+#   AEGIX_LOCAL_SUMS    Path to SHA256SUMS.txt for AEGIX_LOCAL_ARCHIVE
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -43,25 +45,45 @@ $TmpDir = Join-Path ([IO.Path]::GetTempPath()) ("aegix-install-" + [Guid]::NewGu
 New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
 
 try {
-    Write-Host 'Fetching Aegix release metadata...'
-    $Headers = @{ 'User-Agent' = 'aegix-install' }
-    $ReleaseJson = Join-Path $TmpDir 'release.json'
-    Invoke-WebRequest -UseBasicParsing -Headers $Headers -Uri $ReleaseUrl -OutFile $ReleaseJson
+    $LocalArchive = $env:AEGIX_LOCAL_ARCHIVE
+    $LocalSums = $env:AEGIX_LOCAL_SUMS
+    $BundleAsset = $null
 
-    $Release = Get-Content -Raw -LiteralPath $ReleaseJson | ConvertFrom-Json
-    $Archive = "aegix-$Target.tar.gz"
-    $ArchiveAsset = $Release.assets | Where-Object { $_.name -eq $Archive } | Select-Object -First 1
-    $SumsAsset = $Release.assets | Where-Object { $_.name -eq 'SHA256SUMS.txt' } | Select-Object -First 1
-    $BundleAsset = $Release.assets | Where-Object { $_.name -eq 'SHA256SUMS.txt.sigstore.json' } | Select-Object -First 1
+    if ($LocalArchive) {
+        if (-not (Test-Path -LiteralPath $LocalArchive -PathType Leaf)) {
+            throw "local archive not found: $LocalArchive"
+        }
+        if (-not $LocalSums) {
+            throw 'AEGIX_LOCAL_SUMS is required with AEGIX_LOCAL_ARCHIVE'
+        }
+        if (-not (Test-Path -LiteralPath $LocalSums -PathType Leaf)) {
+            throw "local checksum file not found: $LocalSums"
+        }
+        $ArchivePath = (Resolve-Path -LiteralPath $LocalArchive).Path
+        $Archive = Split-Path -Leaf $ArchivePath
+        $SumsPath = (Resolve-Path -LiteralPath $LocalSums).Path
+        Write-Host "Installing from local archive $Archive..."
+    } else {
+        Write-Host 'Fetching Aegix release metadata...'
+        $Headers = @{ 'User-Agent' = 'aegix-install' }
+        $ReleaseJson = Join-Path $TmpDir 'release.json'
+        Invoke-WebRequest -UseBasicParsing -Headers $Headers -Uri $ReleaseUrl -OutFile $ReleaseJson
 
-    if (-not $ArchiveAsset) { throw "release does not contain $Archive" }
-    if (-not $SumsAsset) { throw 'release does not contain SHA256SUMS.txt' }
+        $Release = Get-Content -Raw -LiteralPath $ReleaseJson | ConvertFrom-Json
+        $Archive = "aegix-$Target.tar.gz"
+        $ArchiveAsset = $Release.assets | Where-Object { $_.name -eq $Archive } | Select-Object -First 1
+        $SumsAsset = $Release.assets | Where-Object { $_.name -eq 'SHA256SUMS.txt' } | Select-Object -First 1
+        $BundleAsset = $Release.assets | Where-Object { $_.name -eq 'SHA256SUMS.txt.sigstore.json' } | Select-Object -First 1
 
-    Write-Host "Downloading $Archive..."
-    $ArchivePath = Join-Path $TmpDir $Archive
-    $SumsPath = Join-Path $TmpDir 'SHA256SUMS.txt'
-    Invoke-WebRequest -UseBasicParsing -Uri $ArchiveAsset.browser_download_url -OutFile $ArchivePath
-    Invoke-WebRequest -UseBasicParsing -Uri $SumsAsset.browser_download_url -OutFile $SumsPath
+        if (-not $ArchiveAsset) { throw "release does not contain $Archive" }
+        if (-not $SumsAsset) { throw 'release does not contain SHA256SUMS.txt' }
+
+        Write-Host "Downloading $Archive..."
+        $ArchivePath = Join-Path $TmpDir $Archive
+        $SumsPath = Join-Path $TmpDir 'SHA256SUMS.txt'
+        Invoke-WebRequest -UseBasicParsing -Uri $ArchiveAsset.browser_download_url -OutFile $ArchivePath
+        Invoke-WebRequest -UseBasicParsing -Uri $SumsAsset.browser_download_url -OutFile $SumsPath
+    }
 
     $SumsLine = Get-Content -LiteralPath $SumsPath |
         Where-Object { $_ -match "\s$([regex]::Escape($Archive))$" } |
@@ -87,6 +109,8 @@ try {
             }
         } elseif (-not $Cosign) {
             Write-Host 'Cosign is not installed; checksum verification passed but the signature was not checked.'
+        } elseif ($LocalArchive) {
+            Write-Host 'Local archive mode; checksum verification passed but the signature was not checked.'
         }
     }
 
@@ -104,6 +128,9 @@ try {
 
     Write-Host "Installed Aegix to $Destination"
     & $Destination --version
+    if ($LASTEXITCODE -ne 0) {
+        throw "installed aegix.exe failed --version with exit code $LASTEXITCODE"
+    }
 } finally {
     Remove-Item -LiteralPath $TmpDir -Recurse -Force -ErrorAction SilentlyContinue
 }

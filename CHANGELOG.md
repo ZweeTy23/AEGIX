@@ -6,6 +6,8 @@ All notable changes to Aegix are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-20
+
 ### Added
 
 - Native Windows x86_64 (`x86_64-pc-windows-msvc`) support:
@@ -19,13 +21,19 @@ All notable changes to Aegix are documented here. The format follows
     points, keeping confinement atomic against link swaps.
   - The self-updater copies the verified staged binary next to the active
     executable before swapping, avoiding cross-volume renames, and handles
-    Windows rename replacement and rollback fallbacks. On Windows, replacing
-    the currently running `aegix.exe` is rejected with a clear error; use the
-    installer or replace it while Aegix is not running.
-  - Added `install.ps1`, a `windows-latest` quality-gate CI job, a
-    `x86_64-pc-windows-msvc` release archive (`aegix.exe`), and Windows-safe
-    archive validation tests that no longer shell out to `tar`. Windows
-    binaries are currently unsigned (no Authenticode certificate).
+    Windows rename replacement and rollback fallbacks. On Windows, where a
+    running executable image is locked, `aegix update` stages the verified
+    candidate and schedules a detached PowerShell helper that applies the
+    swap after the process exits, smoke-tests the new `aegix.exe`, rolls back
+    on failure, and records the outcome in `.aegix-update.<pid>.log` beside
+    the executable.
+  - Added `install.ps1` with local-archive mode for offline/test installs, a
+    `windows-latest` quality-gate CI job that also packages and smoke-tests
+    the installer, a `x86_64-pc-windows-msvc` release archive (`aegix.exe`),
+    Windows-safe archive validation tests that no longer shell out to `tar`,
+    and an optional Authenticode signing step when PFX secrets are provided.
+    Windows binaries remain unsigned unless a trusted code-signing
+    certificate is provisioned.
 - `aegix scan --staged` scans only blobs staged in the git index for
   pre-commit use. Staged content is read from the git object database by
   object id, so unstaged working-tree edits cannot hide what is being
@@ -287,6 +295,7 @@ All notable changes to Aegix are documented here. The format follows
 - Mandatory HMAC scope gates for network and dynamic scanning.
 - Apache-2.0 license, DCO enforcement, code of conduct, and security policy.
 
+[1.2.0]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v1.2.0
 [1.1.1]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v1.1.1
 [1.1.0]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v1.1.0
 [1.0.1]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v1.0.1
